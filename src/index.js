@@ -65,11 +65,16 @@ async function telegramCall(env, method, payload) {
   return result;
 }
 
-async function sendMessage(env, chatId, message) {
+const SCAN_BUTTON = {
+  inline_keyboard: [[{ text: "🔎 Scan Channel", callback_data: "scan_channel" }]]
+};
+
+async function sendMessage(env, chatId, message, replyMarkup = null) {
   return telegramCall(env, "sendMessage", {
     chat_id: chatId,
     text: message,
-    disable_web_page_preview: true
+    disable_web_page_preview: true,
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {})
   });
 }
 
@@ -128,6 +133,25 @@ async function enqueueEvidence(env, chatId, reference, category) {
 }
 
 async function handleTelegramUpdate(update, env) {
+  const callback = update?.callback_query;
+  if (callback) {
+    if (callback.data === "scan_channel" && callback.message?.chat?.id) {
+      await telegramCall(env, "answerCallbackQuery", {
+        callback_query_id: callback.id,
+        text: "Ready to review a public channel."
+      });
+      await sendMessage(env, callback.message.chat.id,
+        "Send a public channel username or link, for example @channelname or https://t.me/channelname.\n\nThis creates a review request; it does not scan channel history. SAFESHIELD can review specific public message links you submit, and posts the bot is authorized to receive."
+      );
+    } else {
+      await telegramCall(env, "answerCallbackQuery", {
+        callback_query_id: callback.id,
+        text: "This button is not available."
+      });
+    }
+    return;
+  }
+
   const message = update?.message;
   const chatId = message?.chat?.id;
   const rawText = message?.text;
@@ -139,14 +163,14 @@ async function handleTelegramUpdate(update, env) {
 
   if (command === "/start") {
     await sendMessage(env, chatId,
-      "Welcome to SAFESHIELD. I help organize evidence-based safety assessments of public Telegram channels.\n\nUse /scan to queue a public channel request, or /evidence to submit a specific public message link for review. A queued request is not yet a completed scan or a confirmed violation."
+      "Welcome to SAFESHIELD. I help organize evidence-based safety assessments of public Telegram channels.\n\nTap Scan Channel to submit a public channel for review, or use /evidence to submit a specific public message link. A queued request is not a completed scan or a confirmed violation.", SCAN_BUTTON
     );
     return;
   }
 
   if (command === "/help") {
     await sendMessage(env, chatId,
-      "Commands:\n/start — introduction\n/scan — queue a public channel request (not a scan)\n/evidence — submit one public message link for review\n/help — this help\n\nEvidence syntax: /evidence https://t.me/channelname/123 [category]. Categories: illegal_sexual_exploitation, nonconsensual_intimate_imagery, illegal_pornography, sexual_solicitation, other."
+      "Commands:\n/start — introduction and Scan Channel button\n/scan — queue a public channel review request (not a history scan)\n/evidence — submit one public message link for review\n/help — this help\n\nEvidence syntax: /evidence https://t.me/channelname/123 [category]. Categories: illegal_sexual_exploitation, nonconsensual_intimate_imagery, illegal_pornography, sexual_solicitation, other.", SCAN_BUTTON
     );
     return;
   }
