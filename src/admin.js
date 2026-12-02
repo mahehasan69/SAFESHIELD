@@ -73,6 +73,7 @@ $('evidenceList').innerHTML=e.items.length?e.items.map(x=>item('@'+x.channel_use
 '<label><input type="checkbox" name="public_context_reviewed" '+(x.public_context_reviewed?'checked':'')+'> Public context reviewed</label>'+
 '<label><input type="checkbox" name="category_supported" '+(x.category_supported?'checked':'')+'> Selected category supported by reviewer</label>'+
 '<label><input type="checkbox" name="urgency_considered" '+(x.urgency_considered?'checked':'')+'> Urgency considered</label>'+
+'<div class="muted">Triage priority: '+esc(x.triage_priority)+' · This is a routing aid, not a violation finding.</div>'+
 '<div class="muted">'+esc(x.policy_guidance)+'</div>'+
 '<select name="reviewer_confidence" required><option value="undetermined" '+(!x.reviewer_confidence||x.reviewer_confidence==='undetermined'?'selected':'')+'>Confidence: undetermined</option><option value="low" '+(x.reviewer_confidence==='low'?'selected':'')+'>Reviewer confidence: low</option><option value="medium" '+(x.reviewer_confidence==='medium'?'selected':'')+'>Reviewer confidence: medium</option><option value="high" '+(x.reviewer_confidence==='high'?'selected':'')+'>Reviewer confidence: high</option></select>'+
 '<select name="reviewer_outcome" required><option value="needs_more_information" '+(x.assessment_outcome==='needs_more_information'?'selected':'')+'>Needs more information</option><option value="not_supported" '+(x.assessment_outcome==='not_supported'?'selected':'')+'>Not supported</option><option value="ready_for_report_draft" '+(x.assessment_outcome==='ready_for_report_draft'?'selected':'')+'>Ready for report draft</option></select>'+
@@ -132,7 +133,7 @@ export async function handleAdmin(request,env) {
   if(path==="/api/admin/stats"&&request.method==="GET")return reply(await adminStats(env));
   if(path==="/api/admin/evidence"&&request.method==="GET"){
    const r=await env.DB.prepare("SELECT e.id,e.channel_username,e.message_id,e.message_url,e.category,e.status,e.created_at,e.duplicate_count,e.last_duplicate_at,e.source_type,p.reviewer_outcome AS assessment_outcome,p.reviewer_confidence,p.reference_accessible,p.public_context_reviewed,p.category_supported,p.urgency_considered,p.reviewer_notes FROM evidence_submissions e LEFT JOIN policy_assessments p ON p.evidence_id=e.id WHERE e.status='pending_review' ORDER BY e.created_at ASC LIMIT 100").all();
-   const items=(r.results||[]).map(x=>({...x,quality_indicator:x.message_url&&x.channel_username&&x.message_id&&x.category&&x.created_at?"Reference complete · receipt time recorded":"Reference metadata incomplete",policy_guidance:policyGuidance(x.category)}));
+   const items=(r.results||[]).map(x=>({...x,quality_indicator:x.message_url&&x.channel_username&&x.message_id&&x.category&&x.created_at?"Reference complete · receipt time recorded":"Reference metadata incomplete",policy_guidance:policyGuidance(x.category),triage_priority:policyTriagePriority(x.category)}));
    return reply({items});
   }
   let assessmentMatch=path.match(new RegExp("^/api/admin/evidence/([0-9a-f-]{36})/assessment$","i"));
