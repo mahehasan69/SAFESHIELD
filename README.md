@@ -13,6 +13,7 @@ A Cloudflare-first Telegram safety-reporting project. The first milestone provid
 - [x] Conservative evidence coverage accounting (submitted links only)
 - [x] D1 evidence-reference schema with duplicate protection
 - [x] Telegram `/evidence` intake command with deduplication and pending-review status
+- [x] Authorized new-channel-post reference intake (requires bot admin access; stores links and timestamps only)
 - [ ] Reviewer workflow
 - [ ] Human-verified policy mapping and evidence report drafts
 - [ ] User-confirmed complaint handoff and status tracking
@@ -22,9 +23,9 @@ A Cloudflare-first Telegram safety-reporting project. The first milestone provid
 
 - Cloudflare Workers — webhook/API runtime
 - Cloudflare D1 — scan jobs and audit events
-- Telegram Bot API — bot messages and webhook updates
+- Telegram Bot API — bot messages and webhook updates (new channel posts only when the bot has been added with suitable channel permissions)
 
-The bot currently accepts public channel usernames and public t.me channel links for scan-request queuing. Phase 2 adds a separate parser for individual public message links. Private invite links and arbitrary URLs are rejected. It does not download or store sexual media. Suspected child sexual exploitation must be escalated without downloading, copying, or redistributing the material.
+The bot currently accepts public channel usernames and public t.me channel links for scan-request queuing. Phase 2 adds a separate parser for individual public message links. Private invite links and arbitrary URLs are rejected. For channels where the bot is explicitly added with suitable admin permissions, Telegram can deliver new `channel_post` updates; SAFESHIELD stores only the public message reference and timestamp for human review, not post text, captions, or media. This does not retrieve historical posts. It does not download or store sexual media. Suspected child sexual exploitation must be escalated without downloading, copying, or redistributing the material.
 
 ## Local development
 
@@ -76,7 +77,7 @@ Requirements: Node.js 20+ and npm.
 - /evidence https://t.me/channelname/123 [category] — submit one public message reference for review
 - Send @channelname or https://t.me/channelname to enqueue a scan request
 
-The Scan Channel inline button creates the same request as /scan. Tapping it asks for a public channel username or link. A queued channel request means only that the request was validated and stored. A Phase 2 evidence reference means only that a user supplied a public message link; it does not mean the post was independently verified, a violation was confirmed, or a complaint was sent.
+The Scan Channel inline button creates the same request as /scan. Tapping it asks for a public channel username or link. To receive future channel posts, add the bot to that public channel with appropriate admin permissions; only posts delivered after access is granted can be captured as references. A queued channel request means only that the request was validated and stored. A Phase 2 evidence reference means only that a user supplied a public message link; it does not mean the post was independently verified, a violation was confirmed, or a complaint was sent.
 
 ## Data and safety
 
