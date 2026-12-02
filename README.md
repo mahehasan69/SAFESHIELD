@@ -71,11 +71,12 @@ Requirements: Node.js 20+ and npm.
 
 - /start — introduction
 - /help — supported commands
-- /scan — queue a public channel request (not a scan)
+- /scan — queue a public channel review request (not a history scan)
+- Scan Channel button — opens the same public-channel request flow
 - /evidence https://t.me/channelname/123 [category] — submit one public message reference for review
 - Send @channelname or https://t.me/channelname to enqueue a scan request
 
-A queued channel request means only that the request was validated and stored. A Phase 2 evidence reference means only that a user supplied a public message link; it does not mean the post was independently verified, a violation was confirmed, or a complaint was sent.
+The Scan Channel inline button creates the same request as /scan. Tapping it asks for a public channel username or link. A queued channel request means only that the request was validated and stored. A Phase 2 evidence reference means only that a user supplied a public message link; it does not mean the post was independently verified, a violation was confirmed, or a complaint was sent.
 
 ## Data and safety
 
