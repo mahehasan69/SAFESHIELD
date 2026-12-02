@@ -1,6 +1,6 @@
 # SAFESHIELD
 
-A Cloudflare-first Telegram safety-reporting project. The first milestone provides a secure Telegram webhook and a durable scan-request queue. Channel inspection and policy analysis are future milestones; this foundation does not claim to scan channels or submit reports yet.
+A Cloudflare-first Telegram safety-reporting project. The first milestone provides a secure Telegram webhook and a durable scan-request queue. The Phase 2 foundation validates user-submitted public message references and stores evidence metadata. It does not crawl channel history, classify Telegram content with AI/ML, or submit complaints.
 
 ## Current status
 
@@ -9,10 +9,12 @@ A Cloudflare-first Telegram safety-reporting project. The first milestone provid
 - [x] Public channel-link validation
 - [x] D1 scan-job queue with duplicate active-job protection
 - [x] Health endpoint and automated unit tests
-- [ ] Authorized public-channel content retrieval
-- [ ] Coverage-aware multimodal analysis
-- [ ] Policy mapping and evidence report generation
-- [ ] Authorized Telegram complaint delivery and status tracking
+- [x] Public message-link validation and normalization (Phase 2 foundation)
+- [x] Conservative evidence coverage accounting (submitted links only)
+- [x] D1 evidence-reference schema with duplicate protection
+- [ ] Telegram `/evidence` intake command and reviewer workflow
+- [ ] Human-verified policy mapping and evidence report drafts
+- [ ] User-confirmed complaint handoff and status tracking
 - [ ] Admin dashboard
 
 ## Architecture
@@ -21,7 +23,7 @@ A Cloudflare-first Telegram safety-reporting project. The first milestone provid
 - Cloudflare D1 — scan jobs and audit events
 - Telegram Bot API — bot messages and webhook updates
 
-The bot accepts only public channel usernames and public t.me links. Private invite links and arbitrary URLs are rejected. It does not download or store sexual media. Suspected child sexual exploitation must be escalated without downloading, copying, or redistributing the material.
+The bot currently accepts public channel usernames and public t.me channel links for scan-request queuing. Phase 2 adds a separate parser for individual public message links. Private invite links and arbitrary URLs are rejected. It does not download or store sexual media. Suspected child sexual exploitation must be escalated without downloading, copying, or redistributing the material.
 
 ## Local development
 
@@ -71,13 +73,13 @@ Requirements: Node.js 20+ and npm.
 - /scan — instructions for submitting a public channel
 - Send @channelname or https://t.me/channelname to enqueue a scan request
 
-At this stage, a queued request means only that the request was validated and stored. It does not mean the channel was inspected, a violation was confirmed, or a complaint was sent.
+A queued channel request means only that the request was validated and stored. A Phase 2 evidence reference means only that a user supplied a public message link; it does not mean the post was independently verified, a violation was confirmed, or a complaint was sent.
 
 ## Data and safety
 
-D1 stores the requester chat ID, normalized public channel username, job status, timestamps, and audit metadata needed to operate the queue. Add a retention/deletion policy before public launch. Do not store credentials, private invite links, explicit media, or suspected child sexual abuse material.
+D1 stores the requester chat ID, normalized public channel username, job status, timestamps, audit metadata, and (after migration 0003) submitted public message references plus user-selected categories. Add a retention/deletion policy before public launch. Do not store credentials, private invite links, explicit media, or suspected child sexual abuse material.
 
-Automated complaints must be factual, deduplicated, policy-grounded, and limited to authorized reporting routes. AI classifications are leads, not proof; ambiguous findings require review. Telegram independently decides whether content violates its rules and what action to take.
+SAFESHIELD does not scrape Telegram channel history or run AI/ML classification on Telegram content. Telegram's API Terms restrict using platform data to develop, enhance, or deploy AI/ML systems, and Telegram's Terms prohibit scraping. See PHASE_2_DESIGN.md. Complaint drafts must be factual, deduplicated, policy-grounded, and limited to authorized reporting routes. AI classifications are leads, not proof; ambiguous findings require review. Telegram independently decides whether content violates its rules and what action to take.
 
 ## License
 
