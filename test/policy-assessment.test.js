@@ -8,6 +8,7 @@ const complete = {
   category_supported: true,
   urgency_considered: true,
   reviewer_outcome: "ready_for_report_draft",
+  reviewer_confidence: "medium",
   reviewer_notes: "Reviewed the public reference."
 };
 
