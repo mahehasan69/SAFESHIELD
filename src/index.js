@@ -1,3 +1,4 @@
+import { handleAdmin } from "./admin.js";
 import { parsePublicMessageLink, isEvidenceCategory } from "./intelligence.js";
 const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
@@ -433,6 +434,8 @@ async function handleTelegramUpdate(update, env) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const adminResponse = await handleAdmin(request, env);
+    if (adminResponse) return adminResponse;
 
     if (request.method === "GET" && url.pathname === "/health") {
       try {
