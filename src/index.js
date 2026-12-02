@@ -355,14 +355,16 @@ async function handleTelegramUpdate(update, env) {
 
   if (command === "/start") {
     await sendMessage(env, chatId,
-      "Welcome to SAFESHIELD. I help organize evidence-based safety assessments of public Telegram channels.\n\nTap Scan Channel to submit a public channel for review, or use /evidence to submit a specific public message link. A queued request is not a completed scan or a confirmed violation. Use /id to set up reviewer access.", SCAN_BUTTON
+      "Welcome to SAFESHIELD. I help organize evidence-based safety assessments of public Telegram channels.\\n\\nUse the buttons below to submit a channel or message. Reviewer tools appear only in your authorized private chat. A queued request is not a completed scan or a confirmed violation.",
+      mainKeyboard(isAdmin(env, chatId))
     );
     return;
   }
 
   if (command === "/help") {
     await sendMessage(env, chatId,
-      "Commands:\n/start — introduction and Scan Channel button\n/scan — queue a public channel review request (not a history scan)\n/evidence — submit one public message link for review\n/id — show your private chat ID for reviewer setup\n/review — list pending evidence (reviewer only)\n/approve EVIDENCE_ID — create a report draft (reviewer only)\n/reject EVIDENCE_ID — dismiss pending evidence (reviewer only)\n/marksubmitted REPORT_ID — record your manual submission (reviewer only)\n/acknowledged REPORT_ID — record Telegram acknowledgement (reviewer only)\n/reportstatus REPORT_ID — show report status (reviewer only)\n/help — this help\n\nEvidence syntax: /evidence https://t.me/channelname/123 [category]. Categories: illegal_sexual_exploitation, nonconsensual_intimate_imagery, illegal_pornography, sexual_solicitation, other.", SCAN_BUTTON
+      "SAFESHIELD commands:\\n/start — open the button dashboard\\n/scan — queue a public channel review request (not a history scan)\\n/evidence — submit one public message link\\n/id — show your private chat ID\\n/review — list pending evidence\\n/reports — list report drafts and statuses\\n/approve EVIDENCE_ID — create a report draft\\n/reject EVIDENCE_ID — dismiss pending evidence\\n/marksubmitted REPORT_ID — record manual submission\\n/acknowledged REPORT_ID — record Telegram acknowledgement\\n/reportstatus REPORT_ID — show report status\\n/help — this help\\n\\nEvidence syntax: /evidence https://t.me/channelname/123 [category]. Categories: illegal_sexual_exploitation, nonconsensual_intimate_imagery, illegal_pornography, sexual_solicitation, other.",
+      mainKeyboard(isAdmin(env, chatId))
     );
     return;
   }
