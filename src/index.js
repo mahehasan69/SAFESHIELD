@@ -86,9 +86,17 @@ async function enqueueScan(env, chatId, channel) {
   if (existing) return { id: existing.id, duplicate: true };
 
   const id = crypto.randomUUID();
-  await env.DB.prepare(
-    "INSERT INTO scan_jobs (id, requester_chat_id, channel_username, channel_url, status) VALUES (?, ?, ?, ?, 'queued')"
+  const inserted = await env.DB.prepare(
+    "INSERT OR IGNORE INTO scan_jobs (id, requester_chat_id, channel_username, channel_url, status) VALUES (?, ?, ?, ?, 'queued')"
   ).bind(id, String(chatId), channel.username, channel.url).run();
+
+  if (inserted.meta?.changes === 0) {
+    const duplicate = await env.DB.prepare(
+      "SELECT id FROM scan_jobs WHERE channel_username = ? AND status IN ('queued', 'running', 'needs_review') ORDER BY created_at DESC LIMIT 1"
+    ).bind(channel.username).first();
+    if (duplicate) return { id: duplicate.id, duplicate: true };
+    throw new Error("Unable to create scan job");
+  }
 
   await recordAudit(env, id, "scan_request_queued", "user", {
     channel_username: channel.username
