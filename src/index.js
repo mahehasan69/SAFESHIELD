@@ -139,7 +139,7 @@ async function handleTelegramUpdate(update, env) {
 
   if (command === "/start") {
     await sendMessage(env, chatId,
-      "Welcome to SAFESHIELD. I help organize evidence-based safety assessments of public Telegram channels.\n\nUse /scan to submit a public channel. A queued request is not yet a completed scan or a confirmed violation."
+      "Welcome to SAFESHIELD. I help organize evidence-based safety assessments of public Telegram channels.\n\nUse /scan to queue a public channel request, or /evidence to submit a specific public message link for review. A queued request is not yet a completed scan or a confirmed violation."
     );
     return;
   }
