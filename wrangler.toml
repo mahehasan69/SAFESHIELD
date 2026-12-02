@@ -1,0 +1,16 @@
+name = "safeshield"
+main = "src/index.js"
+compatibility_date = "2026-12-02"
+workers_dev = true
+
+[observability]
+enabled = true
+
+[vars]
+APP_ENV = "production"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "safeshield-db"
+database_id = "REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID"
+migrations_dir = "migrations"
