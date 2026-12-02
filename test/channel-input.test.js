@@ -32,3 +32,14 @@ test("rejects URL credentials and non-http protocols", () => {
   assert.equal(parsePublicChannelInput("https://user:pass@t.me/channelname"), null);
   assert.equal(parsePublicChannelInput("ftp://t.me/channelname"), null);
 });
+
+import { parsePublicMessageLink } from "../src/intelligence.js";
+
+test("normalizes a public Telegram message reference for canonical duplicate matching", () => {
+  assert.deepEqual(parsePublicMessageLink("https://t.me/Example_Channel/00042"), {
+    username: "example_channel",
+    messageId: "42",
+    channelUrl: "https://t.me/example_channel",
+    messageUrl: "https://t.me/example_channel/42"
+  });
+});
