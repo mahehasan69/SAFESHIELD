@@ -273,9 +273,9 @@ async function handleTelegramUpdate(update, env) {
         return;
       }
       if (data === "review_evidence") {
-        const result = await env.DB.prepare("SELECT id, channel_username, message_id, message_url, category FROM evidence_submissions WHERE status = 'pending_review' ORDER BY created_at ASC LIMIT 10").all();
+        const result = await env.DB.prepare("SELECT id, channel_username, message_id, message_url, category, duplicate_count, source_type, created_at FROM evidence_submissions WHERE status = 'pending_review' ORDER BY created_at ASC LIMIT 10").all();
         const items = result.results || [];
-        await sendMessage(env, chatId, items.length ? "Pending evidence (up to 10):\\n\\n" + items.map(e => "Evidence ID: " + e.id + "\\n@" + e.channel_username + "/" + e.message_id + "\\nCategory: " + e.category + "\\n" + e.message_url).join("\\n\\n") : "There is no pending evidence to review.", mainKeyboard(true));
+        await sendMessage(env, chatId, items.length ? "Pending evidence (up to 10):\\n\\n" + items.map(e => "Evidence ID: " + e.id + "\\n@" + e.channel_username + "/" + e.message_id + "\\nCategory: " + e.category + "\\nSource: " + e.source_type + "\\nDuplicate submissions: " + e.duplicate_count + "\\nReceived: " + e.created_at + "\\n" + e.message_url).join("\\n\\n") : "There is no pending evidence to review.", mainKeyboard(true));
         for (const e of items) await sendMessage(env, chatId, "Choose an action for " + e.id, evidenceKeyboard(e.id));
         return;
       }
@@ -341,9 +341,9 @@ async function handleTelegramUpdate(update, env) {
     }
     const args = input.slice(firstToken.length).trim().split(/\s+/).filter(Boolean);
     if (command === "/review") {
-      const result = await env.DB.prepare("SELECT id, channel_username, message_id, message_url, category FROM evidence_submissions WHERE status = 'pending_review' ORDER BY created_at ASC LIMIT 10").all();
+      const result = await env.DB.prepare("SELECT id, channel_username, message_id, message_url, category, duplicate_count, source_type, created_at FROM evidence_submissions WHERE status = 'pending_review' ORDER BY created_at ASC LIMIT 10").all();
       const items = result.results || [];
-      await sendMessage(env, chatId, items.length ? "Pending evidence (up to 10):\\n\\n" + items.map(e => "Evidence ID: " + e.id + "\\n@" + e.channel_username + "/" + e.message_id + "\\nCategory: " + e.category + "\\n" + e.message_url).join("\\n\\n") : "There is no pending evidence to review.", mainKeyboard(true));
+      await sendMessage(env, chatId, items.length ? "Pending evidence (up to 10):\\n\\n" + items.map(e => "Evidence ID: " + e.id + "\\n@" + e.channel_username + "/" + e.message_id + "\\nCategory: " + e.category + "\\nSource: " + e.source_type + "\\nDuplicate submissions: " + e.duplicate_count + "\\nReceived: " + e.created_at + "\\n" + e.message_url).join("\\n\\n") : "There is no pending evidence to review.", mainKeyboard(true));
       for (const e of items) await sendMessage(env, chatId, "Choose an action for " + e.id, evidenceKeyboard(e.id));
       return;
     }
@@ -447,7 +447,7 @@ async function handleTelegramUpdate(update, env) {
     }
     const evidence = await enqueueEvidence(env, chatId, reference, category);
     await sendMessage(env, chatId, evidence.duplicate
-      ? `That message link is already in SAFESHIELD. Evidence ID: ${evidence.id}. Status: ${evidence.status}.`
+      ? `That message link is already in SAFESHIELD. Evidence ID: ${evidence.id}. Status: ${evidence.status}. Repeat submissions recorded: ${evidence.duplicateCount}.`
       : `Evidence reference received for @${reference.username}, message ${reference.messageId}.\nEvidence ID: ${evidence.id}\nStatus: pending review.\n\nOnly the link and category were stored. The message has not been independently verified, and this is not a full-channel scan or a confirmed violation.`
     );
     return;
