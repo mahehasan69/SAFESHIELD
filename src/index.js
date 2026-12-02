@@ -69,6 +69,32 @@ const SCAN_BUTTON = {
   inline_keyboard: [[{ text: "🔎 Scan Channel", callback_data: "scan_channel" }]]
 };
 
+function mainKeyboard(reviewer = false) {
+  const rows = [
+    [{ text: "🔎 Scan Channel", callback_data: "scan_channel" }],
+    [{ text: "📥 Submit Evidence", callback_data: "submit_evidence" }]
+  ];
+  if (reviewer) rows.push(
+    [{ text: "📋 Review Evidence", callback_data: "review_evidence" }],
+    [{ text: "📄 My Reports", callback_data: "my_reports" }]
+  );
+  rows.push([{ text: "❓ Help", callback_data: "show_help" }]);
+  return { inline_keyboard: rows };
+}
+function evidenceKeyboard(id) {
+  return { inline_keyboard: [[
+    { text: "✅ Approve & Draft", callback_data: "ev_approve:" + id },
+    { text: "❌ Reject", callback_data: "ev_reject:" + id }
+  ]] };
+}
+function reportKeyboard(id, status) {
+  const rows = [];
+  if (status === "approved") rows.push([{ text: "📤 Mark Submitted", callback_data: "rp_submitted:" + id }]);
+  if (status === "submitted") rows.push([{ text: "📨 Record Acknowledgement", callback_data: "rp_ack:" + id }]);
+  rows.push([{ text: "🔄 Refresh Status", callback_data: "rp_status:" + id }]);
+  return { inline_keyboard: rows };
+}
+
 async function sendMessage(env, chatId, message, replyMarkup = null) {
   return telegramCall(env, "sendMessage", {
     chat_id: chatId,
@@ -197,19 +223,63 @@ async function handleTelegramUpdate(update, env) {
 
   const callback = update?.callback_query;
   if (callback) {
-    if (callback.data === "scan_channel" && callback.message?.chat?.id) {
-      await telegramCall(env, "answerCallbackQuery", {
-        callback_query_id: callback.id,
-        text: "Ready to review a public channel."
-      });
-      await sendMessage(env, callback.message.chat.id,
-        "Send a public channel username or link, for example @channelname or https://t.me/channelname.\n\nThis creates a review request; it does not scan channel history. SAFESHIELD can review specific public message links you submit, and posts the bot is authorized to receive."
-      );
+    const chatId = callback.message?.chat?.id;
+    const data = typeof callback.data === "string" ? callback.data : "";
+    const reviewer = callback.message?.chat?.type === "private" && isAdmin(env, chatId);
+    await telegramCall(env, "answerCallbackQuery", { callback_query_id: callback.id, text: "Opening SAFESHIELD..." });
+    if (!chatId) return;
+
+    if (data === "scan_channel") {
+      await sendMessage(env, chatId, "Send a public channel username or link, for example @channelname or https://t.me/channelname.\\n\\nThis queues a review request; it does not scan channel history.");
+    } else if (data === "submit_evidence") {
+      await sendMessage(env, chatId, "Submit one public post using this format:\\n/evidence https://t.me/channelname/123 other\\n\\nOnly the reference and category are stored.");
+    } else if (data === "show_help") {
+      await sendMessage(env, chatId, "SAFESHIELD dashboard\\n\\nScan Channel queues a review request, not a history scan. Submit Evidence accepts a specific public post link. Reviewer tools are restricted to your configured private account.", mainKeyboard(reviewer));
+    } else if (data === "review_evidence" || data === "my_reports" || data.startsWith("ev_") || data.startsWith("rp_")) {
+      if (!reviewer) {
+        await sendMessage(env, chatId, "Reviewer access is restricted.");
+        return;
+      }
+      if (data === "review_evidence") {
+        const result = await env.DB.prepare("SELECT id, channel_username, message_id, message_url, category FROM evidence_submissions WHERE status = 'pending_review' ORDER BY created_at ASC LIMIT 10").all();
+        const items = result.results || [];
+        await sendMessage(env, chatId, items.length ? "Pending evidence (up to 10):\\n\\n" + items.map(e => "Evidence ID: " + e.id + "\\n@" + e.channel_username + "/" + e.message_id + "\\nCategory: " + e.category + "\\n" + e.message_url).join("\\n\\n") : "There is no pending evidence to review.", mainKeyboard(true));
+        for (const e of items) await sendMessage(env, chatId, "Choose an action for " + e.id, evidenceKeyboard(e.id));
+        return;
+      }
+      if (data === "my_reports") {
+        const result = await env.DB.prepare("SELECT id, evidence_id, status, created_at FROM reports ORDER BY created_at DESC LIMIT 10").all();
+        const items = result.results || [];
+        await sendMessage(env, chatId, items.length ? "Latest reports (up to 10):\\n\\n" + items.map(r => "Report ID: " + r.id + "\\nEvidence: " + r.evidence_id + "\\nStatus: " + r.status + "\\nCreated: " + r.created_at).join("\\n\\n") : "No report drafts yet.", mainKeyboard(true));
+        for (const r of items) await sendMessage(env, chatId, "Report " + r.id + "\\nStatus: " + r.status, reportKeyboard(r.id, r.status));
+        return;
+      }
+      const sep = data.indexOf(":");
+      const action = data.slice(0, sep);
+      const id = data.slice(sep + 1);
+      if (!/^[0-9a-f-]{36}$/i.test(id)) {
+        await sendMessage(env, chatId, "Invalid item ID.");
+        return;
+      }
+      if (action === "ev_approve") {
+        const result = await createReportDraft(env, chatId, id);
+        await sendMessage(env, chatId, result.error || ("✅ Report draft created.\\nReport ID: " + result.id + "\\nStatus: approved — ready for manual submission.\\n\\n" + result.draft + "\\n\\nAfter submitting through Telegram yourself, tap Mark Submitted. SAFESHIELD has not sent this report."), result.id ? reportKeyboard(result.id, "approved") : mainKeyboard(true));
+      } else if (action === "ev_reject") {
+        const r = await env.DB.prepare("UPDATE evidence_submissions SET status = 'dismissed', reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'pending_review'").bind(id).run();
+        if (r.meta?.changes === 1) await recordAudit(env, null, "evidence_rejected_by_reviewer", "reviewer", { evidence_id: id, actor_chat_id: String(chatId) });
+        await sendMessage(env, chatId, r.meta?.changes === 1 ? "❌ Evidence dismissed. No Telegram report was sent." : "Evidence not found or no longer pending.", mainKeyboard(true));
+      } else if (action === "rp_submitted") {
+        const ok = await setReportStatus(env, chatId, id, "approved", "submitted", "report_marked_submitted");
+        await sendMessage(env, chatId, ok ? "📤 Marked submitted based on your confirmation. SAFESHIELD cannot independently verify Telegram received it." : "Report not found or not in approved state.", reportKeyboard(id, ok ? "submitted" : "approved"));
+      } else if (action === "rp_ack") {
+        const ok = await setReportStatus(env, chatId, id, "submitted", "acknowledged", "telegram_acknowledgement_recorded");
+        await sendMessage(env, chatId, ok ? "📨 Acknowledgement recorded. This does not mean Telegram found a violation or took action." : "Report not found or not marked submitted.", reportKeyboard(id, ok ? "acknowledged" : "submitted"));
+      } else if (action === "rp_status") {
+        const report = await env.DB.prepare("SELECT id, evidence_id, status, created_at, submitted_at, acknowledged_at FROM reports WHERE id = ?").bind(id).first();
+        await sendMessage(env, chatId, report ? "Report ID: " + report.id + "\\nEvidence ID: " + report.evidence_id + "\\nStatus: " + report.status + "\\nCreated: " + report.created_at + "\\nSubmitted: " + (report.submitted_at || "Not recorded") + "\\nAcknowledged: " + (report.acknowledged_at || "Not recorded") : "Report ID not found.", report ? reportKeyboard(id, report.status) : mainKeyboard(true));
+      }
     } else {
-      await telegramCall(env, "answerCallbackQuery", {
-        callback_query_id: callback.id,
-        text: "This button is not available."
-      });
+      await sendMessage(env, chatId, "That button is unavailable.", mainKeyboard(reviewer));
     }
     return;
   }
@@ -229,7 +299,7 @@ async function handleTelegramUpdate(update, env) {
     return;
   }
 
-  if (["/review", "/approve", "/reject", "/marksubmitted", "/acknowledged", "/reportstatus"].includes(command)) {
+  if (["/review", "/approve", "/reject", "/marksubmitted", "/acknowledged", "/reportstatus", "/reports"].includes(command)) {
     if (message.chat?.type !== "private" || !isAdmin(env, chatId)) {
       await sendMessage(env, chatId, "Reviewer access is restricted. Configure ADMIN_CHAT_IDS in Cloudflare Worker settings and use SAFESHIELD in a private chat.");
       return;
@@ -238,11 +308,19 @@ async function handleTelegramUpdate(update, env) {
     if (command === "/review") {
       const result = await env.DB.prepare("SELECT id, channel_username, message_id, message_url, category FROM evidence_submissions WHERE status = 'pending_review' ORDER BY created_at ASC LIMIT 10").all();
       const items = result.results || [];
-      await sendMessage(env, chatId, items.length ? "Pending evidence (up to 10):\n\n" + items.map(e => "Evidence ID: " + e.id + "\n@" + e.channel_username + "/" + e.message_id + "\nCategory: " + e.category + "\n" + e.message_url + "\n/approve " + e.id + "\n/reject " + e.id).join("\n\n") : "There is no pending evidence to review.");
+      await sendMessage(env, chatId, items.length ? "Pending evidence (up to 10):\\n\\n" + items.map(e => "Evidence ID: " + e.id + "\\n@" + e.channel_username + "/" + e.message_id + "\\nCategory: " + e.category + "\\n" + e.message_url).join("\\n\\n") : "There is no pending evidence to review.", mainKeyboard(true));
+      for (const e of items) await sendMessage(env, chatId, "Choose an action for " + e.id, evidenceKeyboard(e.id));
+      return;
+    }
+    if (command === "/reports") {
+      const result = await env.DB.prepare("SELECT id, evidence_id, status, created_at FROM reports ORDER BY created_at DESC LIMIT 10").all();
+      const items = result.results || [];
+      await sendMessage(env, chatId, items.length ? "Latest reports (up to 10):\\n\\n" + items.map(r => "Report ID: " + r.id + "\\nEvidence: " + r.evidence_id + "\\nStatus: " + r.status + "\\nCreated: " + r.created_at).join("\\n\\n") : "No report drafts yet.", mainKeyboard(true));
+      for (const r of items) await sendMessage(env, chatId, "Report " + r.id + "\\nStatus: " + r.status, reportKeyboard(r.id, r.status));
       return;
     }
     if (args.length !== 1) {
-      const usage = { "/approve": "/approve EVIDENCE_ID", "/reject": "/reject EVIDENCE_ID", "/marksubmitted": "/marksubmitted REPORT_ID", "/acknowledged": "/acknowledged REPORT_ID", "/reportstatus": "/reportstatus REPORT_ID" };
+      const usage = { "/approve": "/approve EVIDENCE_ID", "/reject": "/reject EVIDENCE_ID", "/marksubmitted": "/marksubmitted REPORT_ID", "/acknowledged": "/acknowledged REPORT_ID", "/reportstatus": "/reportstatus REPORT_ID", "/reports": "/reports" };
       await sendMessage(env, chatId, "Usage: " + usage[command]);
       return;
     }
