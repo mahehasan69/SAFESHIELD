@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validatePolicyAssessment, policyTriagePriority } from "../src/assessment.js";
+import { validatePolicyAssessment, policyTriagePriority, policyGuidance } from "../src/assessment.js";
 
 const complete = {
   reference_accessible: true,
@@ -37,4 +37,15 @@ test("triage priority is a routing aid and remains undetermined for other", () =
   assert.equal(policyTriagePriority("illegal_sexual_exploitation"), "priority_review");
   assert.equal(policyTriagePriority("illegal_pornography"), "standard_review");
   assert.equal(policyTriagePriority("other"), "undetermined");
+});
+
+test("requires an explicit reviewer confidence level", () => {
+  const { reviewer_confidence, ...withoutConfidence } = complete;
+  assert.equal(validatePolicyAssessment(withoutConfidence).ok, false);
+  assert.equal(validatePolicyAssessment({ ...complete, reviewer_confidence: "certain" }).ok, false);
+});
+
+test("provides safe category-specific policy guidance", () => {
+  assert.match(policyGuidance("illegal_pornography"), /adult content alone does not establish illegality/i);
+  assert.match(policyGuidance("illegal_sexual_exploitation"), /Never download, copy, or redistribute/i);
 });
