@@ -133,7 +133,7 @@ export async function handleAdmin(request,env) {
    const items=(r.results||[]).map(x=>({...x,quality_indicator:x.message_url&&x.channel_username&&x.message_id&&x.category&&x.created_at?"Reference complete · receipt time recorded":"Reference metadata incomplete"}));
    return reply({items});
   }
-  let assessmentMatch=path.match(/^\\/api\\/admin\\/evidence\\/([0-9a-f-]{36})\\/assessment$/i);
+  let assessmentMatch=path.match(new RegExp("^/api/admin/evidence/([0-9a-f-]{36})/assessment$","i"));
   if(assessmentMatch&&request.method==="POST"){
    const id=assessmentMatch[1],e=await env.DB.prepare("SELECT id,category,status FROM evidence_submissions WHERE id=?").bind(id).first();
    if(!e||e.status!=="pending_review")return reply({error:"Evidence not found or no longer pending review."},409);
@@ -163,7 +163,7 @@ export async function handleAdmin(request,env) {
    const rows=[["report_code","internal_id","status","template_version","created_at","updated_at","submitted_at","acknowledged_at","channel_username","message_id","message_url","reviewer_selected_category"],...(r.results||[]).map(x=>[x.report_code,x.id,x.status,x.template_version,x.created_at,x.updated_at,x.submitted_at,x.acknowledged_at,x.channel_username,x.message_id,x.message_url,x.category])];
    return new Response(rows.map(row=>row.map(cell).join("," )).join("\\r\\n"),{headers:{"content-type":"text/csv; charset=utf-8","content-disposition":'attachment; filename="safeshield-reports.csv"',"cache-control":"no-store"}});
   }
-  let exportMatch=path.match(/^\\/api\\/admin\\/reports\\/([0-9a-f-]{36})\\/export\\.txt$/i);
+  let exportMatch=path.match(new RegExp("^/api/admin/reports/([0-9a-f-]{36})/export\\.txt$","i"));
   if(exportMatch&&request.method==="GET"){
    const r=await env.DB.prepare("SELECT report_code,id,status,template_version,draft_text,created_at,submitted_at,acknowledged_at FROM reports WHERE id=?").bind(exportMatch[1]).first();
    if(!r)return reply({error:"Report not found."},404);
@@ -188,7 +188,7 @@ export async function handleAdmin(request,env) {
    }
    const assessment=await env.DB.prepare("SELECT reviewer_outcome,reference_accessible,public_context_reviewed,category_supported,urgency_considered,triage_priority FROM policy_assessments WHERE evidence_id=?").bind(id).first();
    if(!assessment||assessment.reviewer_outcome!=="ready_for_report_draft"||!assessment.reference_accessible||!assessment.public_context_reviewed||!assessment.category_supported||!assessment.urgency_considered)return reply({error:"Complete all policy checklist items and save 'Ready for report draft' before approval."},409);
-   c
+   const labels={illegal_sexual_exploitation:"Potential illegal sexual exploitation",nonconsensual_intimate_imagery:"Potential non-consensual intimate imagery",illegal_pornography:"Potential illegal pornography",sexual_solicitation:"Potential sexual solicitation",other:"Other / requires review"};
    const reportId=crypto.randomUUID(),reportCode="SSF-"+reportId.replace(/-/g,"").slice(0,10).toUpperCase();
    const draft=["SAFESHIELD — TELEGRAM REVIEW REQUEST","Report reference: "+reportCode,"Prepared: "+new Date().toISOString(),"","Public message: "+e.message_url,"Reviewer-selected concern: "+(labels[e.category]||labels.other),"Triage: "+assessment.triage_priority+" (routing aid only; not a finding)","","Please independently review this public message under Telegram's applicable rules. The reviewer has not established that a violation occurred. Telegram makes its own assessment and enforcement decision."].join("\\n");
    const result=await env.DB.prepare("INSERT INTO reports (id,evidence_id,created_by_chat_id,status,draft_text,report_code,template_version) VALUES (?,?,?,'approved',?,?,'2026-12')").bind(reportId,e.id,"web-admin",draft,reportCode).run();
