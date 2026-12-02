@@ -14,9 +14,9 @@ A Cloudflare-first Telegram safety-reporting project. The first milestone provid
 - [x] D1 evidence-reference schema with duplicate protection
 - [x] Telegram `/evidence` intake command with deduplication and pending-review status
 - [x] Authorized new-channel-post reference intake (requires bot admin access; stores links and timestamps only)
-- [ ] Reviewer workflow
-- [ ] Human-verified policy mapping and evidence report drafts
-- [ ] User-confirmed complaint handoff and status tracking
+- [x] Private-chat reviewer allowlist and pending-evidence queue
+- [x] Human approval/rejection and factual report-draft generation
+- [x] Manual submission and Telegram-acknowledgement status tracking (reviewer-confirmed only)
 - [ ] Admin dashboard
 
 ## Architecture
@@ -75,9 +75,16 @@ Requirements: Node.js 20+ and npm.
 - /scan — queue a public channel review request (not a history scan)
 - Scan Channel button — opens the same public-channel request flow
 - /evidence https://t.me/channelname/123 [category] — submit one public message reference for review
+- /id — show your private chat ID for reviewer allowlist setup
+- /review — list pending evidence (reviewer only)
+- /approve EVIDENCE_ID — approve evidence and create a report draft (reviewer only)
+- /reject EVIDENCE_ID — dismiss pending evidence (reviewer only)
+- /marksubmitted REPORT_ID — record a manual Telegram submission (reviewer only)
+- /acknowledged REPORT_ID — record a Telegram acknowledgement (reviewer only)
+- /reportstatus REPORT_ID — view report status (reviewer only)
 - Send @channelname or https://t.me/channelname to enqueue a scan request
 
-The Scan Channel inline button creates the same request as /scan. Tapping it asks for a public channel username or link. To receive future channel posts, add the bot to that public channel with appropriate admin permissions; only posts delivered after access is granted can be captured as references. A queued channel request means only that the request was validated and stored. A Phase 2 evidence reference means only that a user supplied a public message link; it does not mean the post was independently verified, a violation was confirmed, or a complaint was sent.
+The Scan Channel inline button creates the same request as /scan. Tapping it asks for a public channel username or link. To receive future channel posts, add the bot to that public channel with appropriate admin permissions; only posts delivered after access is granted can be captured as references. A queued channel request means only that the request was validated and stored. A Phase 2 evidence reference means only that a user supplied a public message link; it does not mean the post was independently verified, a violation was confirmed, or a complaint was sent. Reviewer commands are restricted to numeric Telegram chat IDs listed in the Cloudflare Worker variable ADMIN_CHAT_IDS (comma-separated). Send /id to the bot in a private chat, then add your numeric ID to that variable in the Cloudflare dashboard. Run /review to inspect pending links, /approve EVIDENCE_ID to create a cautious factual draft, or /reject EVIDENCE_ID to dismiss it. Copy the draft and submit it yourself through Telegram's official reporting interface. Only after doing so, use /marksubmitted REPORT_ID; use /acknowledged REPORT_ID only after you actually receive an acknowledgement. These status changes are reviewer-entered and are not independently verified by SAFESHIELD. SAFESHIELD does not send complaints automatically, cannot confirm Telegram enforcement, and does not mass-report.
 
 ## Data and safety
 
