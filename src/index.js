@@ -106,9 +106,10 @@ async function sendMessage(env, chatId, message, replyMarkup = null) {
 }
 
 async function recordAudit(env, jobId, eventType, actorType, metadata = {}) {
+  const normalizedActor = actorType === "reviewer" ? "admin" : actorType === "telegram" ? "system" : actorType;
   await env.DB.prepare(
     "INSERT INTO audit_events (job_id, event_type, actor_type, metadata_json) VALUES (?, ?, ?, ?)"
-  ).bind(jobId, eventType, actorType, JSON.stringify(metadata)).run();
+  ).bind(jobId, eventType, normalizedActor, JSON.stringify(metadata)).run();
 }
 
 async function enqueueScan(env, chatId, channel) {
