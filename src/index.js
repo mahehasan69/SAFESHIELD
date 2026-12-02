@@ -146,7 +146,7 @@ async function handleTelegramUpdate(update, env) {
 
   if (command === "/help") {
     await sendMessage(env, chatId,
-      "Commands:\n/start — introduction\n/scan — submit a public channel\n/help — this help\n\nOnly public @usernames and public t.me links are accepted. Private invite links are not supported."
+      "Commands:\n/start — introduction\n/scan — queue a public channel request (not a scan)\n/evidence — submit one public message link for review\n/help — this help\n\nEvidence syntax: /evidence https://t.me/channelname/123 [category]. Categories: illegal_sexual_exploitation, nonconsensual_intimate_imagery, illegal_pornography, sexual_solicitation, other."
     );
     return;
   }
@@ -169,7 +169,7 @@ async function handleTelegramUpdate(update, env) {
     const job = await enqueueScan(env, chatId, channel);
     await sendMessage(env, chatId, job.duplicate
       ? `A scan request for @${channel.username} is already queued or under review. Request ID: ${job.id}. No scan result is available yet.`
-      : `Request received for @${channel.username}.\nRequest ID: ${job.id}\nStatus: queued\n\nThe channel has not been inspected yet. Findings will be reported only after the scanner is implemented.`
+      : `Request received for @${channel.username}.\nRequest ID: ${job.id}\nStatus: queued\n\nThe channel has not been inspected yet. No channel history is scanned. Submit specific public message links with /evidence for human review.`
     );
     return;
   }
@@ -209,7 +209,7 @@ async function handleTelegramUpdate(update, env) {
     return;
   }
 
-  await sendMessage(env, chatId, "I didn't recognize that request. Use /scan to submit a public Telegram channel.");
+  await sendMessage(env, chatId, "I didn't recognize that request. Use /scan to queue a channel request or /evidence to submit a specific public message link.");
 }
 
 export default {
