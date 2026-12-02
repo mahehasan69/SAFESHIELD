@@ -133,6 +133,31 @@ async function enqueueEvidence(env, chatId, reference, category) {
 }
 
 async function handleTelegramUpdate(update, env) {
+  // Telegram delivers new channel posts to bots that have been added to the
+  // channel with appropriate admin permissions. We store only a public
+  // message reference and timestamp, never the post body or attached media.
+  const channelPost = update?.channel_post;
+  if (channelPost) {
+    const chat = channelPost.chat;
+    const messageId = channelPost.message_id;
+    const username = typeof chat?.username === "string" ? chat.username.toLowerCase() : null;
+    if (chat?.type === "channel" && username && /^[a-z0-9_]{5,32}$/.test(username)
+        && Number.isSafeInteger(messageId) && messageId > 0) {
+      const messageUrl = `https://t.me/${username}/${messageId}`;
+      const inserted = await env.DB.prepare(
+        "INSERT OR IGNORE INTO channel_post_intake (channel_username, message_id, message_url, telegram_date) VALUES (?, ?, ?, ?)"
+      ).bind(username, String(messageId), messageUrl,
+        Number.isSafeInteger(channelPost.date) ? channelPost.date : null).run();
+      if (inserted.meta?.changes > 0) {
+        await recordAudit(env, null, "authorized_channel_post_reference_received", "telegram", {
+          channel_username: username,
+          message_id: String(messageId)
+        });
+      }
+    }
+    return;
+  }
+
   const callback = update?.callback_query;
   if (callback) {
     if (callback.data === "scan_channel" && callback.message?.chat?.id) {
