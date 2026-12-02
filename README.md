@@ -12,7 +12,8 @@ A Cloudflare-first Telegram safety-reporting project. The first milestone provid
 - [x] Public message-link validation and normalization (Phase 2 foundation)
 - [x] Conservative evidence coverage accounting (submitted links only)
 - [x] D1 evidence-reference schema with duplicate protection
-- [ ] Telegram `/evidence` intake command and reviewer workflow
+- [x] Telegram `/evidence` intake command with deduplication and pending-review status
+- [ ] Reviewer workflow
 - [ ] Human-verified policy mapping and evidence report drafts
 - [ ] User-confirmed complaint handoff and status tracking
 - [ ] Admin dashboard
@@ -70,7 +71,8 @@ Requirements: Node.js 20+ and npm.
 
 - /start — introduction
 - /help — supported commands
-- /scan — instructions for submitting a public channel
+- /scan — queue a public channel request (not a scan)
+- /evidence https://t.me/channelname/123 [category] — submit one public message reference for review
 - Send @channelname or https://t.me/channelname to enqueue a scan request
 
 A queued channel request means only that the request was validated and stored. A Phase 2 evidence reference means only that a user supplied a public message link; it does not mean the post was independently verified, a violation was confirmed, or a complaint was sent.
@@ -79,7 +81,7 @@ A queued channel request means only that the request was validated and stored. A
 
 D1 stores the requester chat ID, normalized public channel username, job status, timestamps, audit metadata, and (after migration 0003) submitted public message references plus user-selected categories. Add a retention/deletion policy before public launch. Do not store credentials, private invite links, explicit media, or suspected child sexual abuse material.
 
-SAFESHIELD does not scrape Telegram channel history or run AI/ML classification on Telegram content. Telegram's API Terms restrict using platform data to develop, enhance, or deploy AI/ML systems, and Telegram's Terms prohibit scraping. See PHASE_2_DESIGN.md. Complaint drafts must be factual, deduplicated, policy-grounded, and limited to authorized reporting routes. AI classifications are leads, not proof; ambiguous findings require review. Telegram independently decides whether content violates its rules and what action to take.
+SAFESHIELD does not scrape Telegram channel history or run AI/ML classification on Telegram content. Telegram's API Terms restrict using platform data to develop, enhance, or deploy AI/ML systems, and Telegram's Terms prohibit scraping. See PHASE_2_DESIGN.md. Complaint drafts must be factual, deduplicated, policy-grounded, and limited to authorized reporting routes. User-selected categories are intake labels, not verified findings; every submission remains pending human review. Telegram independently decides whether content violates its rules and what action to take.
 
 ## License
 
