@@ -12,5 +12,5 @@ APP_ENV = "production"
 [[d1_databases]]
 binding = "DB"
 database_name = "safeshield-db"
-database_id = "REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID"
+database_id = "00f61514-eb58-4e9a-a009-0b8d041d4eab"
 migrations_dir = "migrations"
