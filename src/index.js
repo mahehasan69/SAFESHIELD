@@ -1,0 +1,197 @@
+const JSON_HEADERS = {
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store"
+};
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+}
+
+function textResponse(body, status = 200) {
+  return new Response(body, {
+    status,
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }
+  });
+}
+
+/** Accept only a public Telegram channel username or public t.me URL. */
+export function parsePublicChannelInput(input) {
+  if (typeof input !== "string") return null;
+  const value = input.trim();
+  if (!value || value.length > 300) return null;
+
+  let username = null;
+  if (/^@[A-Za-z0-9_]{5,32}$/.test(value)) {
+    username = value.slice(1);
+  } else {
+    let parsed;
+    try {
+      parsed = new URL(value);
+    } catch {
+      return null;
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    if (!["t.me", "www.t.me", "telegram.me", "www.telegram.me"].includes(host)) return null;
+    if (parsed.username || parsed.password) return null;
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    if (parts.length === 1) {
+      [username] = parts;
+    } else if (parts.length === 2 && parts[0] === "s") {
+      username = parts[1];
+    } else {
+      return null;
+    }
+  }
+
+  if (!username || !/^[A-Za-z0-9_]{5,32}$/.test(username)) return null;
+  const normalized = username.toLowerCase();
+  return { username: normalized, url: `https://t.me/${normalized}` };
+}
+
+async function telegramCall(env, method, payload) {
+  if (!env.BOT_TOKEN) throw new Error("BOT_TOKEN is not configured");
+  const response = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (!response.ok) throw new Error(`Telegram API returned HTTP ${response.status}`);
+  const result = await response.json();
+  if (!result.ok) throw new Error("Telegram API rejected the request");
+  return result;
+}
+
+async function sendMessage(env, chatId, message) {
+  return telegramCall(env, "sendMessage", {
+    chat_id: chatId,
+    text: message,
+    disable_web_page_preview: true
+  });
+}
+
+async function recordAudit(env, jobId, eventType, actorType, metadata = {}) {
+  await env.DB.prepare(
+    "INSERT INTO audit_events (job_id, event_type, actor_type, metadata_json) VALUES (?, ?, ?, ?)"
+  ).bind(jobId, eventType, actorType, JSON.stringify(metadata)).run();
+}
+
+async function enqueueScan(env, chatId, channel) {
+  const existing = await env.DB.prepare(
+    "SELECT id FROM scan_jobs WHERE channel_username = ? AND status IN ('queued', 'running', 'needs_review') ORDER BY created_at DESC LIMIT 1"
+  ).bind(channel.username).first();
+
+  if (existing) return { id: existing.id, duplicate: true };
+
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    "INSERT INTO scan_jobs (id, requester_chat_id, channel_username, channel_url, status) VALUES (?, ?, ?, ?, 'queued')"
+  ).bind(id, String(chatId), channel.username, channel.url).run();
+
+  await recordAudit(env, id, "scan_request_queued", "user", {
+    channel_username: channel.username
+  });
+  return { id, duplicate: false };
+}
+
+async function handleTelegramUpdate(update, env) {
+  const message = update?.message;
+  const chatId = message?.chat?.id;
+  const rawText = message?.text;
+  if (!chatId || typeof rawText !== "string") return;
+
+  const input = rawText.trim();
+  const firstToken = input.split(/\s+/, 1)[0];
+  const command = firstToken.split("@")[0].toLowerCase();
+
+  if (command === "/start") {
+    await sendMessage(env, chatId,
+      "Welcome to SAFESHIELD. I help organize evidence-based safety assessments of public Telegram channels.\n\nUse /scan to submit a public channel. A queued request is not yet a completed scan or a confirmed violation."
+    );
+    return;
+  }
+
+  if (command === "/help") {
+    await sendMessage(env, chatId,
+      "Commands:\n/start — introduction\n/scan — submit a public channel\n/help — this help\n\nOnly public @usernames and public t.me links are accepted. Private invite links are not supported."
+    );
+    return;
+  }
+
+  if (command === "/scan") {
+    const remainder = input.slice(firstToken.length).trim();
+    if (!remainder) {
+      await sendMessage(env, chatId,
+        "Send a public channel username or link, for example @channelname or https://t.me/channelname."
+      );
+      return;
+    }
+    const channel = parsePublicChannelInput(remainder);
+    if (!channel) {
+      await sendMessage(env, chatId,
+        "I couldn't validate that as a public channel. Send @channelname or a public https://t.me/channelname link. Private invite links and message links are not accepted."
+      );
+      return;
+    }
+    const job = await enqueueScan(env, chatId, channel);
+    await sendMessage(env, chatId, job.duplicate
+      ? `A scan request for @${channel.username} is already queued or under review. Request ID: ${job.id}. No scan result is available yet.`
+      : `Request received for @${channel.username}.\nRequest ID: ${job.id}\nStatus: queued\n\nThe channel has not been inspected yet. Findings will be reported only after the scanner is implemented.`
+    );
+    return;
+  }
+
+  const channel = parsePublicChannelInput(input);
+  if (channel) {
+    const job = await enqueueScan(env, chatId, channel);
+    await sendMessage(env, chatId, job.duplicate
+      ? `A request for @${channel.username} is already queued or under review. Request ID: ${job.id}.`
+      : `Request queued for @${channel.username}. Request ID: ${job.id}. The channel has not been scanned yet.`
+    );
+    return;
+  }
+
+  await sendMessage(env, chatId, "I didn't recognize that request. Use /scan to submit a public Telegram channel.");
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    if (request.method === "GET" && url.pathname === "/health") {
+      try {
+        await env.DB.prepare("SELECT 1 AS ok").first();
+        return json({ ok: true, service: "safeshield", version: "0.1.0", database: "connected" });
+      } catch {
+        return json({ ok: false, service: "safeshield", database: "unavailable" }, 503);
+      }
+    }
+
+    if (request.method === "POST" && url.pathname === "/telegram/webhook") {
+      const expected = env.TELEGRAM_WEBHOOK_SECRET;
+      const received = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
+      if (!expected || !received || received !== expected) return textResponse("Unauthorized", 401);
+
+      let update;
+      try {
+        update = await request.json();
+      } catch {
+        return textResponse("Invalid JSON", 400);
+      }
+
+      try {
+        await handleTelegramUpdate(update, env);
+        return json({ ok: true });
+      } catch (error) {
+        // Never log bot tokens, secrets, message bodies, or user content.
+        console.error("Webhook processing failed:", error instanceof Error ? error.message : "unknown error");
+        return json({ ok: false }, 500);
+      }
+    }
+
+    if (url.pathname === "/telegram/webhook") return textResponse("Method Not Allowed", 405);
+    return json({ error: "Not found" }, 404);
+  }
+};
