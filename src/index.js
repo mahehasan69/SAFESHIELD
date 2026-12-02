@@ -176,7 +176,7 @@ async function handleTelegramUpdate(update, env) {
 
   if (command === "/evidence") {
     const remainder = input.slice(firstToken.length).trim();
-    const parts = remainder ? remainder.split(/\\s+/) : [];
+    const parts = remainder ? remainder.split(/\s+/) : [];
     if (parts.length < 1 || parts.length > 2) {
       await sendMessage(env, chatId,
         "Use /evidence https://t.me/channelname/123 [category]. Categories: illegal_sexual_exploitation, nonconsensual_intimate_imagery, illegal_pornography, sexual_solicitation, other."
@@ -194,7 +194,7 @@ async function handleTelegramUpdate(update, env) {
     const evidence = await enqueueEvidence(env, chatId, reference, category);
     await sendMessage(env, chatId, evidence.duplicate
       ? `That message link is already in SAFESHIELD. Evidence ID: ${evidence.id}. Status: ${evidence.status}.`
-      : `Evidence reference received for @${reference.username}, message ${reference.messageId}.\\nEvidence ID: ${evidence.id}\\nStatus: pending review.\\n\\nOnly the link and category were stored. The message has not been independently verified, and this is not a full-channel scan or a confirmed violation.`
+      : `Evidence reference received for @${reference.username}, message ${reference.messageId}.\nEvidence ID: ${evidence.id}\nStatus: pending review.\n\nOnly the link and category were stored. The message has not been independently verified, and this is not a full-channel scan or a confirmed violation.`
     );
     return;
   }
