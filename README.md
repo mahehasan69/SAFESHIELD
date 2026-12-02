@@ -17,7 +17,9 @@ A Cloudflare-first Telegram safety-reporting project. The first milestone provid
 - [x] Private-chat reviewer allowlist and pending-evidence queue
 - [x] Human approval/rejection and factual report-draft generation
 - [x] Manual submission and Telegram-acknowledgement status tracking (reviewer-confirmed only)
-- [ ] Admin dashboard
+- [x] Initial web admin dashboard at /admin (Worker-hosted, same-origin)
+- [x] Password login with signed, HttpOnly, Secure, SameSite=Strict sessions
+- [x] Dashboard APIs for evidence review, report tracking, statistics, and audit activity
 
 ## Architecture
 
@@ -95,3 +97,17 @@ SAFESHIELD does not scrape Telegram channel history or run AI/ML classification 
 ## License
 
 No license has been selected yet. Add one before accepting external contributions.
+
+
+## Web admin dashboard
+
+Open `https://safeshield.wonderlin.online/admin`. The initial dashboard is served by the same Worker and uses the existing D1 database, so the bot and web interface share the same evidence and report records.
+
+Before signing in, add these as **Worker secrets** in Cloudflare Dashboard → Workers & Pages → safeshield → Settings → Variables and Secrets:
+
+- `ADMIN_PASSWORD`: choose a unique password of at least 16 characters. Do not send it in chat or commit it.
+- `ADMIN_SESSION_SECRET`: generate a separate random secret of at least 32 random bytes (for example, `openssl rand -hex 32`).
+
+Save both as secrets, then reload `/admin`. Sessions expire after 8 hours and are stored in a Secure, HttpOnly, SameSite=Strict cookie. The dashboard exposes only reviewer operations and uses same-origin checks for state-changing requests. Keep the dashboard private and rotate credentials if they are exposed.
+
+The dashboard shows pending evidence, approved drafts, manually submitted reports, acknowledgements, and recent audit events. Approval creates a report draft only. You must inspect the linked public message and submit the report yourself through Telegram's official process; status changes are based on your confirmation. No Telegram post body or media is downloaded or stored.
