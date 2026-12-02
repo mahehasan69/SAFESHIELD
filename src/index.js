@@ -306,7 +306,7 @@ async function handleTelegramUpdate(update, env) {
         const result = await env.DB.prepare("SELECT id, report_code, evidence_id, status, created_at FROM reports ORDER BY created_at DESC LIMIT 10").all();
         const items = result.results || [];
         await sendMessage(env, chatId, items.length ? "Latest reports (up to 10):\\n\\n" + items.map(r => "Report: " + (r.report_code || r.id) + "\\nInternal ID: " + r.id + "\\nEvidence: " + r.evidence_id + "\\nStatus: " + r.status + "\\nCreated: " + r.created_at).join("\\n\\n") : "No report drafts yet.", mainKeyboard(true));
-        for (const r of items) await sendMessage(env, chatId, "Report " + r.id + "\\nStatus: " + r.status, reportKeyboard(r.id, r.status));
+        for (const r of items) await sendMessage(env, chatId, "Report " + (r.report_code || r.id) + "\\nStatus: " + r.status, reportKeyboard(r.id, r.status));
         return;
       }
       const sep = data.indexOf(":");
@@ -333,7 +333,7 @@ async function handleTelegramUpdate(update, env) {
         const ok = await setReportStatus(env, chatId, id, "submitted", "acknowledged", "telegram_acknowledgement_recorded");
         await sendMessage(env, chatId, ok ? "📨 Acknowledgement recorded. This does not mean Telegram found a violation or took action." : "Report not found or not marked submitted.", reportKeyboard(id, ok ? "acknowledged" : "submitted"));
       } else if (action === "rp_status") {
-        const report = await env.DB.prepare("SELECT id, evidence_id, status, created_at, submitted_at, acknowledged_at FROM reports WHERE id = ?").bind(id).first();
+        const report = await env.DB.prepare("SELECT id, report_code, evidence_id, status, created_at, submitted_at, acknowledged_at FROM reports WHERE id = ?").bind(id).first();
         await sendMessage(env, chatId, report ? "Report: " + (report.report_code || report.id) + "\\nInternal ID: " + report.id + "\\nEvidence ID: " + report.evidence_id + "\\nStatus: " + report.status + "\\nCreated: " + report.created_at + "\\nSubmitted: " + (report.submitted_at || "Not recorded") + "\\nAcknowledged: " + (report.acknowledged_at || "Not recorded") : "Report ID not found.", report ? reportKeyboard(id, report.status) : mainKeyboard(true));
       }
     } else {
@@ -374,7 +374,7 @@ async function handleTelegramUpdate(update, env) {
       const result = await env.DB.prepare("SELECT id, report_code, evidence_id, status, created_at FROM reports ORDER BY created_at DESC LIMIT 10").all();
       const items = result.results || [];
       await sendMessage(env, chatId, items.length ? "Latest reports (up to 10):\\n\\n" + items.map(r => "Report: " + (r.report_code || r.id) + "\\nInternal ID: " + r.id + "\\nEvidence: " + r.evidence_id + "\\nStatus: " + r.status + "\\nCreated: " + r.created_at).join("\\n\\n") : "No report drafts yet.", mainKeyboard(true));
-      for (const r of items) await sendMessage(env, chatId, "Report " + r.id + "\\nStatus: " + r.status, reportKeyboard(r.id, r.status));
+      for (const r of items) await sendMessage(env, chatId, "Report " + (r.report_code || r.id) + "\\nStatus: " + r.status, reportKeyboard(r.id, r.status));
       return;
     }
     if (args.length !== 1) {
@@ -407,8 +407,8 @@ async function handleTelegramUpdate(update, env) {
       await sendMessage(env, chatId, ok ? "Telegram acknowledgement recorded for " + id + ". This does not mean Telegram found a violation or took action." : "Report ID not found or not marked submitted.");
       return;
     }
-    const report = await env.DB.prepare("SELECT id, evidence_id, status, created_at, submitted_at, acknowledged_at FROM reports WHERE id = ?").bind(id).first();
-    await sendMessage(env, chatId, report ? "Report ID: " + report.id + "\nEvidence ID: " + report.evidence_id + "\nStatus: " + report.status + "\nCreated: " + report.created_at + "\nSubmitted: " + (report.submitted_at || "Not recorded") + "\nAcknowledged: " + (report.acknowledged_at || "Not recorded") + "\n\nThese statuses are based on reviewer confirmation, not independently verified by SAFESHIELD." : "Report ID not found.");
+    const report = await env.DB.prepare("SELECT id, report_code, evidence_id, status, created_at, submitted_at, acknowledged_at FROM reports WHERE id = ?").bind(id).first();
+    await sendMessage(env, chatId, report ? "Report: " + (report.report_code || report.id) + "\\nInternal ID: " + report.id + "\nEvidence ID: " + report.evidence_id + "\nStatus: " + report.status + "\nCreated: " + report.created_at + "\nSubmitted: " + (report.submitted_at || "Not recorded") + "\nAcknowledged: " + (report.acknowledged_at || "Not recorded") + "\n\nThese statuses are based on reviewer confirmation, not independently verified by SAFESHIELD." : "Report ID not found.");
     return;
   }
 
