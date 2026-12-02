@@ -138,6 +138,13 @@ async function enqueueScan(env, chatId, channel) {
   return { id, duplicate: false };
 }
 
+async function recordEvidenceEvent(env, evidenceId, eventType, actorType, details = {}) {
+  const normalizedActor = actorType === "reviewer" ? "admin" : actorType === "telegram" ? "system" : actorType;
+  await env.DB.prepare(
+    "INSERT INTO evidence_events (evidence_id, event_type, actor_type, details_json) VALUES (?, ?, ?, ?)"
+  ).bind(evidenceId, eventType, normalizedActor, JSON.stringify(details)).run();
+}
+
 async function enqueueEvidence(env, chatId, reference, category) {
   const id = crypto.randomUUID();
   const result = await env.DB.prepare(
@@ -146,11 +153,31 @@ async function enqueueEvidence(env, chatId, reference, category) {
 
   if (result.meta?.changes === 0) {
     const existing = await env.DB.prepare(
-      "SELECT id, status FROM evidence_submissions WHERE channel_username = ? AND message_id = ?"
+      "SELECT id, status, duplicate_count FROM evidence_submissions WHERE channel_username = ? AND message_id = ?"
     ).bind(reference.username, reference.messageId).first();
-    return { id: existing?.id ?? null, duplicate: true, status: existing?.status ?? "pending_review" };
+    if (existing) {
+      await env.DB.prepare(
+        "UPDATE evidence_submissions SET duplicate_count = duplicate_count + 1, last_duplicate_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?"
+      ).bind(existing.id).run();
+      await recordEvidenceEvent(env, existing.id, "duplicate_submission", "user", {
+        category,
+        duplicate_count: Number(existing.duplicate_count || 0) + 1
+      });
+      await recordAudit(env, null, "duplicate_evidence_submission", "user", {
+        evidence_id: existing.id,
+        channel_username: reference.username,
+        message_id: reference.messageId
+      });
+    }
+    return { id: existing?.id ?? null, duplicate: true, status: existing?.status ?? "pending_review",
+      duplicateCount: Number(existing?.duplicate_count || 0) + (existing ? 1 : 0) };
   }
 
+  await recordEvidenceEvent(env, id, "evidence_received", "user", {
+    category,
+    source_type: "user_submitted_link",
+    source_reference: reference.messageUrl
+  });
   await recordAudit(env, null, "evidence_reference_submitted", "user", {
     evidence_id: id,
     channel_username: reference.username,
@@ -187,6 +214,9 @@ async function createReportDraft(env, chatId, evidenceId) {
   const result = await env.DB.prepare("INSERT INTO reports (id, evidence_id, created_by_chat_id, status, draft_text) VALUES (?, ?, ?, 'approved', ?)").bind(id, e.id, String(chatId), draft).run();
   if (result.meta?.changes !== 1) throw new Error("Unable to create report draft");
   await env.DB.prepare("UPDATE evidence_submissions SET status = 'report_drafted', reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'pending_review'").bind(e.id).run();
+  await recordEvidenceEvent(env, e.id, "status_changed", "reviewer", {
+    from: "pending_review", to: "report_drafted", report_id: id
+  });
   await recordAudit(env, null, "report_draft_approved", "reviewer", { report_id: id, evidence_id: e.id });
   return { id, draft };
 }
@@ -268,7 +298,10 @@ async function handleTelegramUpdate(update, env) {
         await sendMessage(env, chatId, result.error || ("✅ Report draft created.\\nReport ID: " + result.id + "\\nStatus: approved — ready for manual submission.\\n\\n" + result.draft + "\\n\\nAfter submitting through Telegram yourself, tap Mark Submitted. SAFESHIELD has not sent this report."), result.id ? reportKeyboard(result.id, "approved") : mainKeyboard(true));
       } else if (action === "ev_reject") {
         const r = await env.DB.prepare("UPDATE evidence_submissions SET status = 'dismissed', reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'pending_review'").bind(id).run();
-        if (r.meta?.changes === 1) await recordAudit(env, null, "evidence_rejected_by_reviewer", "reviewer", { evidence_id: id, actor_chat_id: String(chatId) });
+        if (r.meta?.changes === 1) {
+          await recordEvidenceEvent(env, id, "status_changed", "reviewer", { from: "pending_review", to: "dismissed" });
+          await recordAudit(env, null, "evidence_rejected_by_reviewer", "reviewer", { evidence_id: id, actor_chat_id: String(chatId) });
+        }
         await sendMessage(env, chatId, r.meta?.changes === 1 ? "❌ Evidence dismissed. No Telegram report was sent." : "Evidence not found or no longer pending.", mainKeyboard(true));
       } else if (action === "rp_submitted") {
         const ok = await setReportStatus(env, chatId, id, "approved", "submitted", "report_marked_submitted");
@@ -335,6 +368,7 @@ async function handleTelegramUpdate(update, env) {
     if (command === "/reject") {
       const r = await env.DB.prepare("UPDATE evidence_submissions SET status = 'dismissed', reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'pending_review'").bind(id).run();
       if (r.meta?.changes === 1) {
+        await recordEvidenceEvent(env, id, "status_changed", "reviewer", { from: "pending_review", to: "dismissed" });
         await recordAudit(env, null, "evidence_rejected_by_reviewer", "reviewer", { evidence_id: id, actor_chat_id: String(chatId) });
         await sendMessage(env, chatId, "Evidence " + id + " dismissed. No Telegram report was sent.");
       } else await sendMessage(env, chatId, "Evidence ID not found or it is no longer pending review.");
