@@ -284,7 +284,7 @@ async function handleTelegramUpdate(update, env) {
 
   if (command === "/help") {
     await sendMessage(env, chatId,
-      "Commands:\n/start — introduction and Scan Channel button\n/scan — queue a public channel review request (not a history scan)\n/evidence — submit one public message link for review\n/help — this help\n\nEvidence syntax: /evidence https://t.me/channelname/123 [category]. Categories: illegal_sexual_exploitation, nonconsensual_intimate_imagery, illegal_pornography, sexual_solicitation, other.", SCAN_BUTTON
+      "Commands:\n/start — introduction and Scan Channel button\n/scan — queue a public channel review request (not a history scan)\n/evidence — submit one public message link for review\n/id — show your private chat ID for reviewer setup\n/review — list pending evidence (reviewer only)\n/approve EVIDENCE_ID — create a report draft (reviewer only)\n/reject EVIDENCE_ID — dismiss pending evidence (reviewer only)\n/marksubmitted REPORT_ID — record your manual submission (reviewer only)\n/acknowledged REPORT_ID — record Telegram acknowledgement (reviewer only)\n/reportstatus REPORT_ID — show report status (reviewer only)\n/help — this help\n\nEvidence syntax: /evidence https://t.me/channelname/123 [category]. Categories: illegal_sexual_exploitation, nonconsensual_intimate_imagery, illegal_pornography, sexual_solicitation, other.", SCAN_BUTTON
     );
     return;
   }
