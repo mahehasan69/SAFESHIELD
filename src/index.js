@@ -1,3 +1,4 @@
+import { parsePublicMessageLink, isEvidenceCategory } from "./intelligence.js";
 const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store"
@@ -104,6 +105,28 @@ async function enqueueScan(env, chatId, channel) {
   return { id, duplicate: false };
 }
 
+async function enqueueEvidence(env, chatId, reference, category) {
+  const id = crypto.randomUUID();
+  const result = await env.DB.prepare(
+    "INSERT OR IGNORE INTO evidence_submissions (id, requester_chat_id, channel_username, message_id, message_url, category) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(id, String(chatId), reference.username, reference.messageId, reference.messageUrl, category).run();
+
+  if (result.meta?.changes === 0) {
+    const existing = await env.DB.prepare(
+      "SELECT id, status FROM evidence_submissions WHERE channel_username = ? AND message_id = ?"
+    ).bind(reference.username, reference.messageId).first();
+    return { id: existing?.id ?? null, duplicate: true, status: existing?.status ?? "pending_review" };
+  }
+
+  await recordAudit(env, null, "evidence_reference_submitted", "user", {
+    evidence_id: id,
+    channel_username: reference.username,
+    message_id: reference.messageId,
+    category
+  });
+  return { id, duplicate: false, status: "pending_review" };
+}
+
 async function handleTelegramUpdate(update, env) {
   const message = update?.message;
   const chatId = message?.chat?.id;
@@ -147,6 +170,31 @@ async function handleTelegramUpdate(update, env) {
     await sendMessage(env, chatId, job.duplicate
       ? `A scan request for @${channel.username} is already queued or under review. Request ID: ${job.id}. No scan result is available yet.`
       : `Request received for @${channel.username}.\nRequest ID: ${job.id}\nStatus: queued\n\nThe channel has not been inspected yet. Findings will be reported only after the scanner is implemented.`
+    );
+    return;
+  }
+
+  if (command === "/evidence") {
+    const remainder = input.slice(firstToken.length).trim();
+    const parts = remainder ? remainder.split(/\\s+/) : [];
+    if (parts.length < 1 || parts.length > 2) {
+      await sendMessage(env, chatId,
+        "Use /evidence https://t.me/channelname/123 [category]. Categories: illegal_sexual_exploitation, nonconsensual_intimate_imagery, illegal_pornography, sexual_solicitation, other."
+      );
+      return;
+    }
+    const reference = parsePublicMessageLink(parts[0]);
+    const category = parts[1] ?? "other";
+    if (!reference || !isEvidenceCategory(category)) {
+      await sendMessage(env, chatId,
+        "I couldn't validate that public message link or category. Use a public t.me/channel/message link and one of the listed categories."
+      );
+      return;
+    }
+    const evidence = await enqueueEvidence(env, chatId, reference, category);
+    await sendMessage(env, chatId, evidence.duplicate
+      ? `That message link is already in SAFESHIELD. Evidence ID: ${evidence.id}. Status: ${evidence.status}.`
+      : `Evidence reference received for @${reference.username}, message ${reference.messageId}.\\nEvidence ID: ${evidence.id}\\nStatus: pending review.\\n\\nOnly the link and category were stored. The message has not been independently verified, and this is not a full-channel scan or a confirmed violation.`
     );
     return;
   }
