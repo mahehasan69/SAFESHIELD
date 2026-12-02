@@ -132,6 +132,43 @@ async function enqueueEvidence(env, chatId, reference, category) {
   return { id, duplicate: false, status: "pending_review" };
 }
 
+
+function isAdmin(env, chatId) {
+  return String(env.ADMIN_CHAT_IDS || "").split(",").map(x => x.trim()).filter(Boolean).includes(String(chatId));
+}
+function categoryLabel(category) {
+  return ({
+    illegal_sexual_exploitation: "Potential illegal sexual exploitation",
+    nonconsensual_intimate_imagery: "Potential non-consensual intimate imagery",
+    illegal_pornography: "Potential illegal pornography",
+    sexual_solicitation: "Potential sexual solicitation",
+    other: "Other / requires review"
+  })[category] || "Other / requires review";
+}
+async function createReportDraft(env, chatId, evidenceId) {
+  const e = await env.DB.prepare("SELECT id, message_url, category, status FROM evidence_submissions WHERE id = ?").bind(evidenceId).first();
+  if (!e) return { error: "Evidence ID not found." };
+  if (e.status !== "pending_review") return { error: "Only pending evidence can be approved." };
+  const id = crypto.randomUUID();
+  const draft = [
+    "Request for Telegram review", "",
+    "Public message: " + e.message_url,
+    "Reviewer-selected category: " + categoryLabel(e.category), "",
+    "Please review this public message under Telegram's applicable rules. The category is a reviewer-selected concern, not an independently verified finding. SAFESHIELD has not independently verified the allegation or determined that a policy violation occurred."
+  ].join("\n");
+  const result = await env.DB.prepare("INSERT INTO reports (id, evidence_id, created_by_chat_id, status, draft_text) VALUES (?, ?, ?, 'approved', ?)").bind(id, e.id, String(chatId), draft).run();
+  if (result.meta?.changes !== 1) throw new Error("Unable to create report draft");
+  await env.DB.prepare("UPDATE evidence_submissions SET status = 'report_drafted', reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'pending_review'").bind(e.id).run();
+  await recordAudit(env, null, "report_draft_approved", "reviewer", { report_id: id, evidence_id: e.id });
+  return { id, draft };
+}
+async function setReportStatus(env, chatId, id, from, to, eventType) {
+  const r = await env.DB.prepare("UPDATE reports SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), submitted_at = CASE WHEN ? = 'submitted' THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE submitted_at END, acknowledged_at = CASE WHEN ? = 'acknowledged' THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE acknowledged_at END WHERE id = ? AND status = ?").bind(to, to, to, id, from).run();
+  if (r.meta?.changes !== 1) return false;
+  await recordAudit(env, null, eventType, "reviewer", { report_id: id, actor_chat_id: String(chatId) });
+  return true;
+}
+
 async function handleTelegramUpdate(update, env) {
   // Telegram delivers new channel posts to bots that have been added to the
   // channel with appropriate admin permissions. We store only a public
@@ -186,9 +223,61 @@ async function handleTelegramUpdate(update, env) {
   const firstToken = input.split(/\s+/, 1)[0];
   const command = firstToken.split("@")[0].toLowerCase();
 
+
+  if (command === "/id") {
+    await sendMessage(env, chatId, message.chat?.type === "private" ? "Your Telegram chat ID is: " + chatId + "\nAdd this number to the Cloudflare Worker variable ADMIN_CHAT_IDS to enable reviewer commands." : "For safety, use /id in a private chat with SAFESHIELD.");
+    return;
+  }
+
+  if (["/review", "/approve", "/reject", "/marksubmitted", "/acknowledged", "/reportstatus"].includes(command)) {
+    if (message.chat?.type !== "private" || !isAdmin(env, chatId)) {
+      await sendMessage(env, chatId, "Reviewer access is restricted. Configure ADMIN_CHAT_IDS in Cloudflare Worker settings and use SAFESHIELD in a private chat.");
+      return;
+    }
+    const args = input.slice(firstToken.length).trim().split(/\s+/).filter(Boolean);
+    if (command === "/review") {
+      const result = await env.DB.prepare("SELECT id, channel_username, message_id, message_url, category FROM evidence_submissions WHERE status = 'pending_review' ORDER BY created_at ASC LIMIT 10").all();
+      const items = result.results || [];
+      await sendMessage(env, chatId, items.length ? "Pending evidence (up to 10):\n\n" + items.map(e => "Evidence ID: " + e.id + "\n@" + e.channel_username + "/" + e.message_id + "\nCategory: " + e.category + "\n" + e.message_url + "\n/approve " + e.id + "\n/reject " + e.id).join("\n\n") : "There is no pending evidence to review.");
+      return;
+    }
+    if (args.length !== 1) {
+      const usage = { "/approve": "/approve EVIDENCE_ID", "/reject": "/reject EVIDENCE_ID", "/marksubmitted": "/marksubmitted REPORT_ID", "/acknowledged": "/acknowledged REPORT_ID", "/reportstatus": "/reportstatus REPORT_ID" };
+      await sendMessage(env, chatId, "Usage: " + usage[command]);
+      return;
+    }
+    const id = args[0];
+    if (command === "/approve") {
+      const result = await createReportDraft(env, chatId, id);
+      await sendMessage(env, chatId, result.error || ("Report draft created.\nReport ID: " + result.id + "\nStatus: approved (ready for manual submission).\n\n" + result.draft + "\n\nAfter submitting it yourself through Telegram, use /marksubmitted " + result.id + ". SAFESHIELD has not sent this report."));
+      return;
+    }
+    if (command === "/reject") {
+      const r = await env.DB.prepare("UPDATE evidence_submissions SET status = 'dismissed', reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'pending_review'").bind(id).run();
+      if (r.meta?.changes === 1) {
+        await recordAudit(env, null, "evidence_rejected_by_reviewer", "reviewer", { evidence_id: id, actor_chat_id: String(chatId) });
+        await sendMessage(env, chatId, "Evidence " + id + " dismissed. No Telegram report was sent.");
+      } else await sendMessage(env, chatId, "Evidence ID not found or it is no longer pending review.");
+      return;
+    }
+    if (command === "/marksubmitted") {
+      const ok = await setReportStatus(env, chatId, id, "approved", "submitted", "report_marked_submitted");
+      await sendMessage(env, chatId, ok ? "Report " + id + " marked submitted based on your confirmation. SAFESHIELD cannot independently verify Telegram received it." : "Report ID not found or not in approved state.");
+      return;
+    }
+    if (command === "/acknowledged") {
+      const ok = await setReportStatus(env, chatId, id, "submitted", "acknowledged", "telegram_acknowledgement_recorded");
+      await sendMessage(env, chatId, ok ? "Telegram acknowledgement recorded for " + id + ". This does not mean Telegram found a violation or took action." : "Report ID not found or not marked submitted.");
+      return;
+    }
+    const report = await env.DB.prepare("SELECT id, evidence_id, status, created_at, submitted_at, acknowledged_at FROM reports WHERE id = ?").bind(id).first();
+    await sendMessage(env, chatId, report ? "Report ID: " + report.id + "\nEvidence ID: " + report.evidence_id + "\nStatus: " + report.status + "\nCreated: " + report.created_at + "\nSubmitted: " + (report.submitted_at || "Not recorded") + "\nAcknowledged: " + (report.acknowledged_at || "Not recorded") + "\n\nThese statuses are based on reviewer confirmation, not independently verified by SAFESHIELD." : "Report ID not found.");
+    return;
+  }
+
   if (command === "/start") {
     await sendMessage(env, chatId,
-      "Welcome to SAFESHIELD. I help organize evidence-based safety assessments of public Telegram channels.\n\nTap Scan Channel to submit a public channel for review, or use /evidence to submit a specific public message link. A queued request is not a completed scan or a confirmed violation.", SCAN_BUTTON
+      "Welcome to SAFESHIELD. I help organize evidence-based safety assessments of public Telegram channels.\n\nTap Scan Channel to submit a public channel for review, or use /evidence to submit a specific public message link. A queued request is not a completed scan or a confirmed violation. Use /id to set up reviewer access.", SCAN_BUTTON
     );
     return;
   }
