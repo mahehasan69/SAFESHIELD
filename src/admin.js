@@ -50,8 +50,9 @@ function html() {
 <article class="card"><div class="label">Total reports</div><div class="metric" id="totalReports">—</div></article>
 </div>
 <div class="bar"><div><div class="eyebrow">OVERVIEW</div><div class="muted" id="updated">Loading statistics…</div></div><button id="refresh">↻ Refresh</button></div>
-<nav class="tabs"><button class="active" data-tab="evidence">Evidence inbox</button><button data-tab="reports">Reports</button><button data-tab="activity">Activity log</button></nav>
+<nav class="tabs"><button class="active" data-tab="evidence">Evidence inbox</button><button data-tab="history">Evidence history</button><button data-tab="reports">Reports</button><button data-tab="activity">Activity log</button></nav>
 <section class="card panel active" id="evidence"><h2>Evidence awaiting review</h2><div id="evidenceList" class="muted">Loading…</div></section>
+<section class="card panel" id="history"><h2>Evidence history & source trail</h2><div class="muted" style="margin-bottom:12px">Reference completeness is not proof of a policy violation. Only metadata and review events are stored.</div><div id="historyList" class="muted">Loading…</div></section>
 <section class="card panel" id="reports"><h2>Report tracking</h2><div id="reportList" class="muted">Loading…</div></section>
 <section class="card panel" id="activity"><h2>Recent audit activity</h2><div id="activityList" class="muted">Loading…</div></section>
 <p class="notice">Coverage is limited to submitted public message references and authorized new-post references. SAFESHIELD does not crawl channel history, download media, determine guilt, or submit reports automatically. Telegram decides enforcement independently.</p></section></main>
@@ -61,8 +62,9 @@ async function api(path,opts={}){const r=await fetch('/api/admin'+path,{...opts,
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function showApp(){ $('login').hidden=true;$('app').hidden=false;loadAll()}
 function item(title,sub,status,actions=''){return '<div class="item"><div class="itemmain"><div class="itemtitle">'+esc(title)+'</div><div class="muted">'+esc(sub)+'</div><span class="pill">'+esc(status)+'</span></div><div class="actions">'+actions+'</div></div>'}
-async function loadAll(){try{const [s,e,r,a]=await Promise.all([api('/stats'),api('/evidence'),api('/reports'),api('/activity')]);$('totalEvidence').textContent=s.totalEvidence;$('pending').textContent=s.pending;$('dismissed').textContent=s.dismissed;$('approved').textContent=s.approved;$('rejectedReports').textContent=s.rejectedReports;$('submitted').textContent=s.submitted;$('acknowledged').textContent=s.acknowledged;$('totalReports').textContent=s.totalReports;$('updated') .textContent='Updated '+new Date().toLocaleTimeString()+' · '+s.totalEvidence+' submitted references';
-$('evidenceList').innerHTML=e.items.length?e.items.map(x=>item('@'+x.channel_username+'/'+x.message_id,x.category+' · '+x.created_at,x.status,'<a href="'+esc(x.message_url)+'" target="_blank" rel="noopener" style="color:var(--mint)">Open link ↗</a><button class="primary" data-action="approve" data-id="'+esc(x.id)+'">Approve & draft</button><button class="danger" data-action="reject" data-id="'+esc(x.id)+'">Reject</button>')).join(''):'<div class="empty">No pending evidence.</div>';
+async function loadAll(){try{const [s,e,r,a,h]=await Promise.all([api('/stats'),api('/evidence'),api('/reports'),api('/activity'),api('/evidence-history')]);$('totalEvidence').textContent=s.totalEvidence;$('pending').textContent=s.pending;$('dismissed').textContent=s.dismissed;$('approved').textContent=s.approved;$('rejectedReports').textContent=s.rejectedReports;$('submitted').textContent=s.submitted;$('acknowledged').textContent=s.acknowledged;$('totalReports').textContent=s.totalReports;$('updated') .textContent='Updated '+new Date().toLocaleTimeString()+' · '+s.totalEvidence+' submitted references';
+$('evidenceList').innerHTML=e.items.length?e.items.map(x=>item('@'+x.channel_username+'/'+x.message_id,x.category+' · '+x.created_at+' · duplicates: '+x.duplicate_count+' · '+x.quality_indicator,x.status,'<a href="'+esc(x.message_url)+'" target="_blank" rel="noopener" style="color:var(--mint)">Open link ↗</a><button class="primary" data-action="approve" data-id="'+esc(x.id)+'">Approve & draft</button><button class="danger" data-action="reject" data-id="'+esc(x.id)+'">Reject</button>')).join(''):'<div class="empty">No pending evidence.</div>';
+$('historyList').innerHTML=h.items.length?h.items.map(x=>item(x.event_type,'@'+x.channel_username+'/'+x.message_id+' · '+x.created_at+' · '+(x.details_json||'{}'),x.actor_type)).join(''):'<div class="empty">No evidence events yet.</div>';
 $('reportList').innerHTML=r.items.length?r.items.map(x=>item('Report '+x.id,x.message_url,x.status,(x.status==='approved'?'<button data-action="submitted" data-id="'+esc(x.id)+'">Mark submitted</button>':'')+(x.status==='submitted'?'<button data-action="ack" data-id="'+esc(x.id)+'">Record acknowledgement</button>':'')+'<button data-action="status" data-id="'+esc(x.id)+'">Refresh status</button>')).join(''):'<div class="empty">No report drafts yet.</div>';
 $('activityList').innerHTML=a.items.length?a.items.map(x=>item(x.event_type,x.created_at+' · '+(x.metadata_json||'{}'),x.actor_type)).join(''):'<div class="empty">No audit events yet.</div>';loaded=true}catch(err){$('updated').textContent=err.message}}
 $('loginForm').addEventListener('submit',async ev=>{ev.preventDefault();$('loginError').textContent='Signing in…';try{await api('/login',{method:'POST',body:JSON.stringify({password:$('password').value})});$('password').value='';showApp()}catch(e){$('loginError').textContent=e.message;$('loginError').className='notice error'}});
@@ -109,7 +111,12 @@ export async function handleAdmin(request,env) {
   if(path==="/api/admin/session"&&request.method==="GET")return reply({ok:true});
   if(path==="/api/admin/stats"&&request.method==="GET")return reply(await adminStats(env));
   if(path==="/api/admin/evidence"&&request.method==="GET"){
-   const r=await env.DB.prepare("SELECT id,channel_username,message_id,message_url,category,status,created_at FROM evidence_submissions WHERE status='pending_review' ORDER BY created_at ASC LIMIT 100").all();
+   const r=await env.DB.prepare("SELECT id,channel_username,message_id,message_url,category,status,created_at,duplicate_count,last_duplicate_at,source_type FROM evidence_submissions WHERE status='pending_review' ORDER BY created_at ASC LIMIT 100").all();
+   const items=(r.results||[]).map(x=>({...x,quality_indicator:x.message_url&&x.channel_username&&x.message_id&&x.category&&x.created_at?"Reference complete · receipt time recorded":"Reference metadata incomplete"}));
+   return reply({items});
+  }
+  if(path==="/api/admin/evidence-history"&&request.method==="GET"){
+   const r=await env.DB.prepare("SELECT ev.id,ev.evidence_id,ev.event_type,ev.actor_type,ev.details_json,ev.created_at,e.channel_username,e.message_id,e.message_url,e.source_type,e.duplicate_count FROM evidence_events ev JOIN evidence_submissions e ON e.id=ev.evidence_id ORDER BY ev.created_at DESC,ev.id DESC LIMIT 200").all();
    return reply({items:r.results||[]});
   }
   if(path==="/api/admin/reports"&&request.method==="GET"){
@@ -128,6 +135,7 @@ export async function handleAdmin(request,env) {
    if(action==="reject"){
     const r=await env.DB.prepare("UPDATE evidence_submissions SET status='dismissed',reviewed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND status='pending_review'").bind(id).run();
     if(r.meta?.changes!==1)return reply({error:"Evidence changed; refresh and retry."},409);
+    await env.DB.prepare("INSERT INTO evidence_events (evidence_id,event_type,actor_type,details_json) VALUES (?,'status_changed','admin',?)").bind(id,JSON.stringify({from:"pending_review",to:"dismissed",source:"web_dashboard"})).run();
     await audit(env,"evidence_rejected_by_reviewer",{evidence_id:id,source:"web_dashboard"});
     return reply({ok:true});
    }
@@ -137,6 +145,7 @@ export async function handleAdmin(request,env) {
    const result=await env.DB.prepare("INSERT INTO reports (id,evidence_id,created_by_chat_id,status,draft_text) VALUES (?,?,?,'approved',?)").bind(reportId,e.id,"web-admin",draft).run();
    if(result.meta?.changes!==1)return reply({error:"Could not create report draft."},500);
    await env.DB.prepare("UPDATE evidence_submissions SET status='report_drafted',reviewed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND status='pending_review'").bind(id).run();
+   await env.DB.prepare("INSERT INTO evidence_events (evidence_id,event_type,actor_type,details_json) VALUES (?,'status_changed','admin',?)").bind(id,JSON.stringify({from:"pending_review",to:"report_drafted",report_id:reportId,source:"web_dashboard"})).run();
    await audit(env,"report_draft_approved",{report_id:reportId,evidence_id:id,source:"web_dashboard"});
    return reply({ok:true,reportId,draft});
   }
