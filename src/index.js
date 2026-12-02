@@ -1,5 +1,6 @@
 import { handleAdmin } from "./admin.js";
 import { parsePublicMessageLink, isEvidenceCategory } from "./intelligence.js";
+import { validatePolicyAssessment } from "./assessment.js";
 const JSON_HEADERS = {
   "content-type": "application/json; charset=utf-8",
   "cache-control": "no-store"
@@ -204,25 +205,47 @@ async function createReportDraft(env, chatId, evidenceId) {
   const e = await env.DB.prepare("SELECT id, message_url, category, status FROM evidence_submissions WHERE id = ?").bind(evidenceId).first();
   if (!e) return { error: "Evidence ID not found." };
   if (e.status !== "pending_review") return { error: "Only pending evidence can be approved." };
+  const assessment = await env.DB.prepare("SELECT reviewer_outcome, reference_accessible, public_context_reviewed, category_supported, urgency_considered, triage_priority FROM policy_assessments WHERE evidence_id = ?").bind(evidenceId).first();
+  if (!assessment || assessment.reviewer_outcome !== "ready_for_report_draft"
+      || !assessment.reference_accessible || !assessment.public_context_reviewed
+      || !assessment.category_supported || !assessment.urgency_considered) {
+    return { error: "Complete the policy assessment checklist and select 'Ready for report draft' before approval." };
+  }
   const id = crypto.randomUUID();
+  const reportCode = "SSF-" + id.replace(/-/g, "").slice(0, 10).toUpperCase();
   const draft = [
-    "Request for Telegram review", "",
-    "Public message: " + e.message_url,
-    "Reviewer-selected category: " + categoryLabel(e.category), "",
-    "Please review this public message under Telegram's applicable rules. The category is a reviewer-selected concern, not an independently verified finding. SAFESHIELD has not independently verified the allegation or determined that a policy violation occurred."
+    "SAFESHIELD — TELEGRAM REVIEW REQUEST",
+    "Report reference: " + reportCode,
+    "Prepared: " + new Date().toISOString(),
+    "",
+    "PUBLIC MESSAGE REFERENCE",
+    e.message_url,
+    "",
+    "REVIEWER-SELECTED CONCERN",
+    categoryLabel(e.category),
+    "Triage: " + assessment.triage_priority + " (routing aid only; not a finding)",
+    "",
+    "REVIEW CHECKLIST",
+    "Public reference accessible: Yes",
+    "Public context reviewed: Yes",
+    "Selected category supported by reviewer: Yes",
+    "Urgency considered: Yes",
+    "",
+    "REQUEST",
+    "Please independently review this public message under Telegram's applicable rules. This is a reviewer-submitted concern, not an independently verified finding. SAFESHIELD has not determined that a policy violation occurred. Telegram makes its own assessment and enforcement decision."
   ].join("\n");
-  const result = await env.DB.prepare("INSERT INTO reports (id, evidence_id, created_by_chat_id, status, draft_text) VALUES (?, ?, ?, 'approved', ?)").bind(id, e.id, String(chatId), draft).run();
+  const result = await env.DB.prepare("INSERT INTO reports (id, evidence_id, created_by_chat_id, status, draft_text, report_code, template_version) VALUES (?, ?, ?, 'approved', ?, ?, '2026-12')").bind(id, e.id, String(chatId), draft, reportCode).run();
   if (result.meta?.changes !== 1) throw new Error("Unable to create report draft");
   await env.DB.prepare("UPDATE evidence_submissions SET status = 'report_drafted', reviewed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND status = 'pending_review'").bind(e.id).run();
-  await recordEvidenceEvent(env, e.id, "status_changed", "reviewer", {
-    from: "pending_review", to: "report_drafted", report_id: id
-  });
-  await recordAudit(env, null, "report_draft_approved", "reviewer", { report_id: id, evidence_id: e.id });
-  return { id, draft };
+  await recordEvidenceEvent(env, e.id, "status_changed", "reviewer", { from: "pending_review", to: "report_drafted", report_id: id });
+  await env.DB.prepare("INSERT INTO report_status_events (report_id,from_status,to_status,actor_type,actor_reference,details_json) VALUES (?,NULL,'approved','admin',?,?)").bind(id,String(chatId),JSON.stringify({event:"draft_created",template_version:"2026-12"})).run();
+  await recordAudit(env, null, "report_draft_approved", "reviewer", { report_id: id, report_code: reportCode, evidence_id: e.id });
+  return { id, reportCode, draft };
 }
 async function setReportStatus(env, chatId, id, from, to, eventType) {
   const r = await env.DB.prepare("UPDATE reports SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), submitted_at = CASE WHEN ? = 'submitted' THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE submitted_at END, acknowledged_at = CASE WHEN ? = 'acknowledged' THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE acknowledged_at END WHERE id = ? AND status = ?").bind(to, to, to, id, from).run();
   if (r.meta?.changes !== 1) return false;
+  await env.DB.prepare("INSERT INTO report_status_events (report_id,from_status,to_status,actor_type,actor_reference,details_json) VALUES (?,?,?,'admin',?,?)").bind(id,from,to,String(chatId),JSON.stringify({event:eventType,manual_confirmation:true})).run();
   await recordAudit(env, null, eventType, "reviewer", { report_id: id, actor_chat_id: String(chatId) });
   return true;
 }
