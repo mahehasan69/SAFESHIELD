@@ -205,7 +205,7 @@ async function createReportDraft(env, chatId, evidenceId) {
   const e = await env.DB.prepare("SELECT id, message_url, category, status FROM evidence_submissions WHERE id = ?").bind(evidenceId).first();
   if (!e) return { error: "Evidence ID not found." };
   if (e.status !== "pending_review") return { error: "Only pending evidence can be approved." };
-  const assessment = await env.DB.prepare("SELECT reviewer_outcome, reference_accessible, public_context_reviewed, category_supported, urgency_considered, triage_priority FROM policy_assessments WHERE evidence_id = ?").bind(evidenceId).first();
+  const assessment = await env.DB.prepare("SELECT reviewer_outcome, reference_accessible, public_context_reviewed, category_supported, urgency_considered, triage_priority, reviewer_confidence FROM policy_assessments WHERE evidence_id = ?").bind(evidenceId).first();
   if (!assessment || assessment.reviewer_outcome !== "ready_for_report_draft"
       || !assessment.reference_accessible || !assessment.public_context_reviewed
       || !assessment.category_supported || !assessment.urgency_considered) {
@@ -224,6 +224,7 @@ async function createReportDraft(env, chatId, evidenceId) {
     "REVIEWER-SELECTED CONCERN",
     categoryLabel(e.category),
     "Triage: " + assessment.triage_priority + " (routing aid only; not a finding)",
+    "Reviewer confidence: " + assessment.reviewer_confidence + " (subjective reviewer estimate; not a model score)",
     "",
     "REVIEW CHECKLIST",
     "Public reference accessible: Yes",
