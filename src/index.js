@@ -512,15 +512,18 @@ async function handleResendWebhook(request,env){
  if(raw.length>65536)return new Response("Payload too large",{status:413});
  if(!(await verifyResendWebhook(request,raw,env.RESEND_WEBHOOK_SECRET)))return new Response("Unauthorized",{status:401});
  let event;try{event=JSON.parse(raw)}catch{return new Response("Invalid JSON",{status:400});}
- const eventId=request.headers.get("svix-id"),eventType=typeof event.type==="string"?event.type:"";
+ const eventId=request.headers.get("svix-id");
+ const eventType=typeof event.type==="string"?event.type.slice(0,120):"unknown";
  const messageId=typeof event.data?.email_id==="string"?event.data.email_id:"";
- if(!eventId||!messageId||!/^email\.(delivered|bounced|complained|delivery_delayed|failed|sent)$/.test(eventType))return json({ok:true,ignored:true});
+ // Persist every signature-verified delivery, including unexpected payloads, so a 200 response
+ // can never silently hide an event from our audit trail. Do not store the raw payload or PII.
  const inserted=await env.DB.prepare("INSERT OR IGNORE INTO resend_webhook_events (svix_id,event_type,provider_message_id) VALUES (?,?,?)").bind(eventId,eventType,messageId).run();
  if(inserted.meta?.changes!==1)return json({ok:true,duplicate:true});
  const states={"email.delivered":"delivered","email.bounced":"bounced","email.complained":"complained","email.delivery_delayed":"delayed","email.failed":"failed","email.sent":"sent"};
  const state=states[eventType];
+ if(!state||!messageId)return json({ok:true,recorded:true,matched:0,reason:!state?"unsupported_event":"missing_email_id"});
  const update=await env.DB.prepare("UPDATE report_email_deliveries SET delivery_status=?,delivered_at=CASE WHEN ?='delivered' THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE delivered_at END,last_event_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE provider_message_id=?").bind(state,state,messageId).run();
- return json({ok:true,matched:update.meta?.changes||0});
+ return json({ok:true,recorded:true,matched:update.meta?.changes||0});
 }
 
 export default {
