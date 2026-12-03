@@ -490,9 +490,43 @@ async function handleTelegramUpdate(update, env) {
   await sendMessage(env, chatId, "I didn't recognize that request. Use /scan to queue a channel request or /evidence to submit a specific public message link.");
 }
 
+function base64ToBytes(value){const raw=atob(value);return Uint8Array.from(raw,c=>c.charCodeAt(0));}
+async function verifyResendWebhook(request, rawBody, secret){
+ const id=request.headers.get("svix-id"),timestamp=request.headers.get("svix-timestamp"),signature=request.headers.get("svix-signature");
+ if(!id||!timestamp||!signature||!secret)return false;
+ const seconds=Number(timestamp);
+ if(!Number.isFinite(seconds)||Math.abs(Date.now()/1000-seconds)>300)return false;
+ let keyBytes;
+ try{keyBytes=base64ToBytes(secret.replace(/^whsec_/, ""));}catch{return false;}
+ const key=await crypto.subtle.importKey("raw",keyBytes,{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ const signed=id+"."+timestamp+"."+rawBody;
+ const digest=new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(signed)));
+ let binary="";for(const b of digest)binary+=String.fromCharCode(b);
+ const expected=btoa(binary);
+ return signature.split(" ").some(part=>{const pieces=part.split(",");return pieces.length===2&&pieces[0]==="v1"&&pieces[1]===expected;});
+}
+async function handleResendWebhook(request,env){
+ if(request.method!=="POST")return new Response("Method Not Allowed",{status:405});
+ if(!env.RESEND_WEBHOOK_SECRET)return new Response("Webhook not configured",{status:503});
+ const raw=await request.text();
+ if(raw.length>65536)return new Response("Payload too large",{status:413});
+ if(!(await verifyResendWebhook(request,raw,env.RESEND_WEBHOOK_SECRET)))return new Response("Unauthorized",{status:401});
+ let event;try{event=JSON.parse(raw)}catch{return new Response("Invalid JSON",{status:400});}
+ const eventId=request.headers.get("svix-id"),eventType=typeof event.type==="string"?event.type:"";
+ const messageId=typeof event.data?.email_id==="string"?event.data.email_id:"";
+ if(!eventId||!messageId||!/^email\.(delivered|bounced|complained|delivery_delayed|failed|sent)$/.test(eventType))return json({ok:true,ignored:true});
+ const inserted=await env.DB.prepare("INSERT OR IGNORE INTO resend_webhook_events (svix_id,event_type,provider_message_id) VALUES (?,?,?)").bind(eventId,eventType,messageId).run();
+ if(inserted.meta?.changes!==1)return json({ok:true,duplicate:true});
+ const states={"email.delivered":"delivered","email.bounced":"bounced","email.complained":"complained","email.delivery_delayed":"delayed","email.failed":"failed","email.sent":"sent"};
+ const state=states[eventType];
+ const update=await env.DB.prepare("UPDATE report_email_deliveries SET delivery_status=?,delivered_at=CASE WHEN ?='delivered' THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE delivered_at END,last_event_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE provider_message_id=?").bind(state,state,messageId).run();
+ return json({ok:true,matched:update.meta?.changes||0});
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if(url.pathname==="/resend/webhook")return handleResendWebhook(request,env);
     const adminResponse = await handleAdmin(request, env);
     if (adminResponse) return adminResponse;
 
